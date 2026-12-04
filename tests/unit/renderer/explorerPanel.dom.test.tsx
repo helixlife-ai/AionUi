@@ -94,6 +94,15 @@ describe('ExplorerPanel arco expand roundtrip', () => {
     const fileNode = (await screen.findByText('only.ts')).closest('.arco-tree-node');
     expect(fileNode?.className).toContain('is-leaf');
   });
+
+  it('exposes the full file name via title so a truncated label can be read on hover', async () => {
+    // Long generated-file names ellipsize under a narrow panel; the row must
+    // carry the untruncated name in `title` for a hover tooltip (bug 1000866).
+    const longName = 'a-very-long-generated-file-name-that-overflows-the-explorer-row.docx';
+    configureExplorerStore(makePort({ [peKey('pe1', '')]: [file(longName)] }));
+    render(<ExplorerPanel projectId='p1' roots={[{ pe_id: 'pe1', title: 'app', role: 'workspace' }]} />);
+    expect(await screen.findByText(longName)).toHaveAttribute('title', longName);
+  });
 });
 
 describe('ExplorerPanel reveal highlight + scroll-into-view', () => {
