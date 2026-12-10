@@ -119,3 +119,12 @@ export const resolveMessageFilePath = (file_path: string, workspace?: string): s
   const normalizedFilePath = file_path.replace(/^\.?[\\/]+/, '').replace(/\\/g, '/');
   return `${normalizedWorkspace}/${normalizedFilePath}`.replace(/\/+/g, '/');
 };
+
+/**
+ * Whether a message still has text worth putting in a bubble.
+ *
+ * A file-only message (a Lark or WeChat file upload without a caption) parses
+ * to an empty text plus its attachment paths, so the attachment card renders
+ * but an empty text bubble would show up as a stray pill under the card.
+ */
+export const hasMessageTextBody = (text: string): boolean => text.trim().length > 0;
