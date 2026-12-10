@@ -3,7 +3,48 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-const { prepareAioncore } = require('../../../packages/shared-scripts/src/prepare-aioncore');
+const { prepareAioncore, resolveBackendRepo } = require('../../../packages/shared-scripts/src/prepare-aioncore');
+
+describe('prepare-aioncore backend repo override', () => {
+  const withEnv = (value: string | undefined, fn: () => void) => {
+    const previous = process.env.AIONUI_BACKEND_REPO;
+    if (value === undefined) delete process.env.AIONUI_BACKEND_REPO;
+    else process.env.AIONUI_BACKEND_REPO = value;
+    try {
+      fn();
+    } finally {
+      if (previous === undefined) delete process.env.AIONUI_BACKEND_REPO;
+      else process.env.AIONUI_BACKEND_REPO = previous;
+    }
+  };
+
+  it('defaults to the upstream iOfficeAI/AionCore repo', () => {
+    withEnv(undefined, () => {
+      expect(resolveBackendRepo()).toEqual({ owner: 'iOfficeAI', repo: 'AionCore' });
+    });
+  });
+
+  it('honors AIONUI_BACKEND_REPO for a fork', () => {
+    withEnv('helixlife-ai/AionCore', () => {
+      expect(resolveBackendRepo()).toEqual({ owner: 'helixlife-ai', repo: 'AionCore' });
+    });
+  });
+
+  it('trims whitespace around the owner/repo pair', () => {
+    withEnv('  helixlife-ai/AionCore  ', () => {
+      expect(resolveBackendRepo()).toEqual({ owner: 'helixlife-ai', repo: 'AionCore' });
+    });
+  });
+
+  it('falls back to upstream when the value is not owner/repo', () => {
+    withEnv('not-a-repo', () => {
+      expect(resolveBackendRepo()).toEqual({ owner: 'iOfficeAI', repo: 'AionCore' });
+    });
+    withEnv('a/b/c', () => {
+      expect(resolveBackendRepo()).toEqual({ owner: 'iOfficeAI', repo: 'AionCore' });
+    });
+  });
+});
 
 describe('prepare-aioncore local bundle input', () => {
   it('hard fails local bundle input that lacks managed-resources manifest', () => {
