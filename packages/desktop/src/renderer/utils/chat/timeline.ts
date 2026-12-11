@@ -76,3 +76,23 @@ export const createTimelineGrouper = (t: (key: string) => string) => {
     return formatStr !== prevFormatStr ? formatStr : '';
   };
 };
+
+/**
+ * Insert timestamped auxiliary items without reordering the message sequence.
+ * Optimistic messages and streamed replies can use clocks on different hosts.
+ */
+export const mergeTimelineItems = <T>(
+  messages: readonly T[],
+  auxiliary: readonly T[],
+  getCreatedAt: (item: T) => number
+): T[] => {
+  const result = [...messages];
+  for (const item of [...auxiliary].sort((a, b) => getCreatedAt(a) - getCreatedAt(b))) {
+    let insertAt = 0;
+    for (let i = 0; i < result.length; i++) {
+      if (getCreatedAt(result[i]) <= getCreatedAt(item)) insertAt = i + 1;
+    }
+    result.splice(insertAt, 0, item);
+  }
+  return result;
+};

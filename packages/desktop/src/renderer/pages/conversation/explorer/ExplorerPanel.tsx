@@ -294,7 +294,9 @@ export const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
         >
           <FileTypeIcon node={{ name, relativePath: keyToRef(key).relative_path, isFile }} expanded={isExpanded} />
           {/* File names are code-like; bidi-neutral leading dots (.claude) must not flip under RTL. */}
-          <span dir='ltr' className='overflow-hidden text-ellipsis whitespace-nowrap'>
+          {/* The label ellipsizes under a narrow panel; `title` surfaces the full
+              name on hover (desktop users otherwise cannot read a long name). */}
+          <span dir='ltr' className='overflow-hidden text-ellipsis whitespace-nowrap' title={name}>
             {name}
           </span>
           {degraded && <Caution theme='outline' size='14' className='flex-shrink-0' />}

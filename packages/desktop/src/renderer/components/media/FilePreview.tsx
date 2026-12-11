@@ -146,7 +146,11 @@ const FilePreview: React.FC<FilePreviewProps> = ({ path, onRemove, readonly = fa
           <img className='w-full h-full object-contain' src={fileIcon} alt='File Icon' />
         </div>
         <div className='flex flex-col gap-2px min-w-0'>
-          <span className='text-14px text-t-primary max-w-150px truncate'>{file_name}</span>
+          {/* The name is capped at 150px and ellipsized; `title` surfaces the full
+              name on hover (a long attached file name is otherwise unreadable). */}
+          <span className='text-14px text-t-primary max-w-150px truncate' title={file_name}>
+            {file_name}
+          </span>
           <span className='text-12px text-t-secondary'>
             {fileExt}: {fileSize || '...'}
           </span>
