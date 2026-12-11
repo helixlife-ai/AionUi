@@ -1,5 +1,5 @@
 {
-  "version": "v0.2.25",
+  "version": "v0.2.26",
   "name": "AgentHub",
   "display_name": "Studio",
   "icon_url": "https://aio-resources.newidea.pro/data/AgentHub/icon.svg",
@@ -7,7 +7,7 @@
   "suffix": ":25808/#/guid",
   "main_app": true,
   "order": 0,
-  "desc": "新增 Qwen、GLM、Kimi 等系列模型，支持灵活切换\n支持会话分叉与引用，新增 Team 任务看板\n支持会话归档、文件搜索、文本编辑及变更提醒\n新增问答卡与终端实时输出，支持公式与图表渲染",
+  "desc": "飞书、微信机器人支持收发文件与图片，可将生成结果直接发回会话\n修复纯文件消息显示多余空白气泡\n同步上游原版：实时消息按时间顺序展示，不再错乱\n文件名列过长时，悬停可查看完整名称\n中文输入法选词时回车不再误发送消息",
   "startup": true,
   "force_update": true,
   "device_limit": [

@@ -18,7 +18,13 @@ WORKDIR /opt/agent-hub/builtin-skills-hub
 
 ADD docker/agent-hub/official-skills.tar.xz ./
 COPY docker/agent-hub/auto-inject/ ./auto-inject/
+# Opt-in channel file-send skill (see `channel-file-send/SKILL.md`). It must live
+# at the hub root, not under auto-inject/: the channel layer enables it per
+# conversation via `preset_enabled_skills`, and auto-inject would leak it into
+# every conversation.
+COPY docker/agent-hub/channel-file-send/ ./channel-file-send/
 
+# 92 vendored official skills + 1 fork-owned channel-file-send.
 RUN set -eu; \
     official_count=0; \
     for skill_dir in */; do \
@@ -30,7 +36,7 @@ RUN set -eu; \
       fi; \
       official_count=$((official_count + 1)); \
     done; \
-    test "$official_count" -eq 92; \
+    test "$official_count" -eq 93; \
     test "$(find auto-inject -mindepth 2 -maxdepth 2 -type f -name SKILL.md | wc -l)" -eq 6; \
     test -z "$(find . -type l -print -quit)"
 
@@ -39,6 +45,11 @@ RUN set -eu; \
 # SIGILL 的 Node 22.23.2 构件。trixie 的 glibc 2.41 也满足 aioncore 要求。
 FROM ${NODE_BUILDER_IMAGE} AS builder
 WORKDIR /app
+
+# npmjs.org 在部分网络下极慢（实测 ~130 KB/s，npmmirror ~5 MB/s）。
+# bun 会读取 npm 配置，故一处设置同时覆盖 `npm install -g` 与 `bun install`。
+RUN npm config set registry https://registry.npmmirror.com
+ENV npm_config_registry=https://registry.npmmirror.com
 
 ARG BUN_VERSION=1.3.14
 RUN npm install -g bun@${BUN_VERSION}
@@ -95,24 +106,33 @@ RUN mkdir -p /out && tar -xzf dist-web-cli/aionui-web-*-linux-arm64.tar.gz -C /o
 FROM ${NODE_RUNTIME_IMAGE} AS runtime
 WORKDIR /app
 
+# npmjs.org 在部分网络下极慢；全局切换为 npmmirror，覆盖本阶段的两处 npm install。
+RUN npm config set registry https://registry.npmmirror.com
+ENV npm_config_registry=https://registry.npmmirror.com
+
 # libicu76 与 ca-certificates：officecli 预览与 HTTPS 调用。
 # python3/pip + poppler-utils：Agent Hub 技能运行时依赖，一体机网络不可靠故构建期打入。
-# Use the sandbox helper bundled with the pinned Codex release.
-# officecli 同理（运行时自动安装常失败），放 /usr/local/bin 便于 aioncore PATH 查找。
-RUN apt-get update && apt-get install -y --no-install-recommends \
-      libicu76 ca-certificates bash curl \
+# officecli 运行时自动安装常失败，故构建期打入 /usr/local/bin 便于 aioncore PATH 查找。
+# Debian 官方源（deb.debian.org）在部分网络下不可达；换成清华镜像再装包。
+# 保持 http:// —— slim 镜像此时还没有 ca-certificates，https 会因证书校验失败。
+RUN set -eux; \
+    sed -i 's|http://deb.debian.org/debian|http://mirrors.tuna.tsinghua.edu.cn/debian|g; s|http://deb.debian.org/debian-security|http://mirrors.tuna.tsinghua.edu.cn/debian-security|g' \
+      /etc/apt/sources.list.d/debian.sources; \
+    apt-get update && apt-get install -y --no-install-recommends \
+      libicu76 ca-certificates bash \
       python3 python3-pip poppler-utils \
     && ln -sf /usr/bin/python3 /usr/bin/python \
     && python3 --version \
     && command -v pdftotext \
-    && curl -fsSL https://d.officecli.ai/install.sh -o /tmp/officecli-install.sh \
-    && bash /tmp/officecli-install.sh \
-    && install -m 755 /root/.local/bin/officecli /usr/local/bin/officecli \
-    && /usr/local/bin/officecli --version \
-    && rm -f /tmp/officecli-install.sh /root/.local/bin/officecli \
-    && apt-get purge -y curl \
-    && apt-get autoremove -y \
     && rm -rf /var/lib/apt/lists/*
+
+# officecli：运行时自动安装常失败，构建期装入 /usr/local/bin。厂商脚本用 curl，
+# 而本网络下 curl 连 d.officecli.ai 会被 TLS 重置（Node fetch 正常），故走自带的
+# node 安装器（镜像/仓库双源回退 + SHA-256 校验）。此时 libicu76 已就绪，
+# 安装器末尾的 `officecli --version` 才能执行。
+COPY docker/agent-hub/deployment/install-officecli.mjs /tmp/install-officecli.mjs
+RUN node /tmp/install-officecli.mjs /usr/local/bin/officecli \
+    && rm -f /tmp/install-officecli.mjs
 
 # 允许 root 运行时 pip install（trixie 启用 PEP 668，否则拒绝系统级安装）。
 # 清华源：一体机通常无法访问 pypi.org；技能脚本首用时会补装依赖。
