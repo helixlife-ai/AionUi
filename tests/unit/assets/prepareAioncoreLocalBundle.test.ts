@@ -18,13 +18,13 @@ describe('prepare-aioncore backend repo override', () => {
     }
   };
 
-  it('defaults to the upstream iOfficeAI/AionCore repo', () => {
+  it('defaults to the helixlife-ai/AionCore fork repo', () => {
     withEnv(undefined, () => {
-      expect(resolveBackendRepo()).toEqual({ owner: 'iOfficeAI', repo: 'AionCore' });
+      expect(resolveBackendRepo()).toEqual({ owner: 'helixlife-ai', repo: 'AionCore' });
     });
   });
 
-  it('honors AIONUI_BACKEND_REPO for a fork', () => {
+  it('honors an explicit AIONUI_BACKEND_REPO override', () => {
     withEnv('helixlife-ai/AionCore', () => {
       expect(resolveBackendRepo()).toEqual({ owner: 'helixlife-ai', repo: 'AionCore' });
     });
@@ -36,12 +36,12 @@ describe('prepare-aioncore backend repo override', () => {
     });
   });
 
-  it('falls back to upstream when the value is not owner/repo', () => {
+  it('falls back to the default repo when the value is not owner/repo', () => {
     withEnv('not-a-repo', () => {
-      expect(resolveBackendRepo()).toEqual({ owner: 'iOfficeAI', repo: 'AionCore' });
+      expect(resolveBackendRepo()).toEqual({ owner: 'helixlife-ai', repo: 'AionCore' });
     });
     withEnv('a/b/c', () => {
-      expect(resolveBackendRepo()).toEqual({ owner: 'iOfficeAI', repo: 'AionCore' });
+      expect(resolveBackendRepo()).toEqual({ owner: 'helixlife-ai', repo: 'AionCore' });
     });
   });
 });
