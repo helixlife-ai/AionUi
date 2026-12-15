@@ -1,4 +1,4 @@
-# Agent Hub v0.2.24 — upstream 2.2.2 integration
+# Agent Hub v0.2.26 — upstream 2.2.2 integration
 
 This deployment pairs AionUi **2.2.2** with AionCore **v0.2.2**. The image tag in
 `docker-compose.yaml` and the appliance version in `config.json` must advance
@@ -32,7 +32,15 @@ later mode switch without forcing the current session into full-auto mode.
 
 The six `auto-inject` skills are vendored from the same Core release. They include
 `conversation-create` and `session-message`, which the previous four-skill image
-would omit. The curated 92-skill corpus remains unchanged.
+would omit. The curated 92-skill corpus is unchanged, and the image adds one
+fork-owned opt-in skill, `channel-file-send`, at the skills hub root. It teaches
+the agent to emit the `AIONUI_CHANNEL_SEND` block so a channel reply can carry a
+local file; the channel layer enables it per conversation, so it must not live
+under `auto-inject/`.
+
+`officecli` is installed into `/usr/local/bin` at build time because the runtime
+auto-install fails behind the appliance network. The installer is
+`docker/agent-hub/deployment/install-officecli.mjs`.
 
 ## Stable CLI validation on 2026-10-10
 

@@ -4,7 +4,11 @@
 
 import { describe, expect, it } from 'vitest';
 
-import { parseFileMarker, resolveMessageFilePath } from '@/renderer/pages/conversation/Messages/components/fileMarker';
+import {
+  hasMessageTextBody,
+  parseFileMarker,
+  resolveMessageFilePath,
+} from '@/renderer/pages/conversation/Messages/components/fileMarker';
 
 const FILES = '[[AION_FILES]]';
 
@@ -77,6 +81,27 @@ describe('parseFileMarker', () => {
     const content = `talking about ${FILES}\n\n${FILES}\n/abs/a.rs`;
     const { files } = parseFileMarker(content, true);
     expect(files).toEqual(['/abs/a.rs']);
+  });
+
+  // A Lark/WeChat file upload without a caption is stored with an empty text
+  // and the attachment block only — the attachment card must render, the
+  // empty text bubble must not.
+  it('leaves a file-only message without any text', () => {
+    const { text, files } = parseFileMarker(`\n\n${FILES}\n/abs/a.rs`, true);
+    expect(files).toEqual(['/abs/a.rs']);
+    expect(text).toBe('');
+    expect(hasMessageTextBody(text)).toBe(false);
+  });
+});
+
+describe('hasMessageTextBody', () => {
+  it('is false for an empty or blank message', () => {
+    expect(hasMessageTextBody('')).toBe(false);
+    expect(hasMessageTextBody('  \n ')).toBe(false);
+  });
+
+  it('is true as soon as the message says something', () => {
+    expect(hasMessageTextBody('看下这个')).toBe(true);
   });
 });
 
