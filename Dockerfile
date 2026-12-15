@@ -94,6 +94,10 @@ RUN bunx electron-vite build --config packages/desktop/electron.vite.config.ts
 
 # 2) 打包 linux-arm64 的 web-cli tarball（会下载 linux-arm64 的 aioncore）
 #    若 GitHub 下载 aioncore 触发限流，通过 --build-arg 传 GH_TOKEN。
+#    aioncore 默认取 helixlife-ai/AionCore（含通道媒体传输的 v0.2.3）；
+#    需要回到上游时传 --build-arg AIONUI_BACKEND_REPO=iOfficeAI/AionCore。
+ARG AIONUI_BACKEND_REPO=helixlife-ai/AionCore
+ENV AIONUI_BACKEND_REPO=${AIONUI_BACKEND_REPO}
 ARG GH_TOKEN
 RUN PACK_PLATFORM=linux PACK_ARCH=arm64 GH_TOKEN=${GH_TOKEN} node scripts/pack-web-cli.js
 

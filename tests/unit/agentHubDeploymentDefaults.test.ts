@@ -57,7 +57,13 @@ describe('Agent Hub deployment defaults', () => {
   });
 });
 
-describe('AionCore v0.2.2 deployment compatibility', () => {
+describe('AionCore v0.2.3 deployment compatibility', () => {
+  it('pins the fork release and keeps the source repository configurable', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { aioncoreVersion: string };
+    expect(pkg.aioncoreVersion).toBe('v0.2.3');
+    expect(dockerfile).toContain('ARG AIONUI_BACKEND_REPO=helixlife-ai/AionCore');
+    expect(dockerfile).toContain('ENV AIONUI_BACKEND_REPO=${AIONUI_BACKEND_REPO}');
+  });
   it('pins official stable CLI releases and checks the binaries', () => {
     expect(dockerfile).toContain('ARG CLAUDE_CODE_VERSION=2.1.287');
     expect(dockerfile).toContain('ARG CODEX_VERSION=0.162.1');

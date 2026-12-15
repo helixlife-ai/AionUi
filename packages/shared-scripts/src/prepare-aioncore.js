@@ -21,16 +21,17 @@ const os = require('os');
 const path = require('path');
 const { verifyBundledAioncoreResources } = require('./verify-bundled-aioncore-resources');
 
-const DEFAULT_GITHUB_OWNER = 'iOfficeAI';
+const DEFAULT_GITHUB_OWNER = 'helixlife-ai';
 const DEFAULT_GITHUB_REPO = 'AionCore';
 
 /**
  * Resolve the GitHub owner/repo the aioncore binary is fetched from.
  *
- * Defaults to upstream `iOfficeAI/AionCore`. Set `AIONUI_BACKEND_REPO`
- * (format `owner/repo`) to point at a fork or an internal mirror without
- * editing this file — that keeps the upstream merge surface to a single
- * switch instead of a renamed constant.
+ * Defaults to the fork `helixlife-ai/AionCore`, which carries the channel
+ * media transfer work the upstream v0.2.2 release lacks. Set
+ * `AIONUI_BACKEND_REPO` (format `owner/repo`) to point at another repo or an
+ * internal mirror without editing this file — that keeps the upstream merge
+ * surface to a single switch instead of a renamed constant.
  */
 function resolveBackendRepo() {
   const raw = (process.env.AIONUI_BACKEND_REPO || '').trim();
