@@ -1,0 +1,569 @@
+#!/usr/bin/env node
+import fs from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { CLI_VERSION, CliError, resolveConfig } from './config.mjs';
+import {
+  evaluateForm,
+  resolveLabel,
+  resolveRequiredPrecheckOptions,
+  validatePrecheckOptionSelections,
+} from './formEngine.mjs';
+import { createWorkstationClient } from './httpClient.mjs';
+import { loadAuthToken, savePrecheckRecord, verifyPrecheckForTask } from './precheckStore.mjs';
+
+const HELP_TEXT = `workstation-cli ${CLI_VERSION} — Generic NewIdea Workstation task CLI
+
+Usage:
+  workstation-cli doctor [--base-url URL]
+  workstation-cli auth login [--sn SN] [--base-url URL]
+  workstation-cli forms list [--base-url URL]
+  workstation-cli forms inspect --task-kind KIND [--input-json JSON | --input-file PATH]
+  workstation-cli forms options --task-kind KIND [--group GROUP] [--path PATH] [--query Q]
+  workstation-cli files upload --file PATH
+  workstation-cli precheck --task-kind KIND (--input-json JSON | --input-file PATH | --input-stdin)
+  workstation-cli task create --task-kind KIND --precheck-id ID (--input-json JSON | --input-file PATH | --input-stdin) [--precheck-options-json JSON]
+
+Global options:
+  --base-url URL          Workstation API base URL (env: WORKSTATION_BASE_URL)
+  --source-header NAME    CLI source header name (default: X-Client-Source; env: WORKSTATION_SOURCE_HEADER)
+  --source VALUE          CLI source header value (default: aionui-workstation-cli; env: WORKSTATION_CLIENT_SOURCE)
+  --token TOKEN           Bearer token (env: WORKSTATION_TOKEN)
+  --sn SERIAL             AIO serial number for SSO login (env: AIONUI_SERIAL_NUMBER / SERIAL_NUMBER)
+  --state-dir DIR         Auth & precheck state directory (env: WORKSTATION_STATE_DIR)
+  --timeout-ms MS         HTTP request timeout in ms (default: 30000)
+  --help                  Show this help
+  --version               Show version
+
+Workflow invariants:
+  - Authenticate with AIO SN via POST /api/v1/auth/login/sso to obtain a Bearer token.
+  - Every request includes the CLI source header (default X-Client-Source: aionui-workstation-cli).
+  - Task creation (POST /api/v1/writing) requires a passing precheck whose input hash matches the exact submitted input.
+  - Any input change after precheck invalidates the receipt and requires re-running precheck.
+`;
+
+/**
+ * Parses CLI argv into positional arguments and `--key value` / `--flag` options.
+ * @param {string[]} argv
+ */
+export function parseArgv(argv) {
+  /** @type {string[]} */
+  const positionals = [];
+  /** @type {Record<string, string | boolean>} */
+  const flags = {};
+
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token === '--') {
+      positionals.push(...argv.slice(i + 1));
+      break;
+    }
+    if (token === '-h' || token === '--help') {
+      flags.help = true;
+      continue;
+    }
+    if (token === '-v' || token === '--version') {
+      flags.version = true;
+      continue;
+    }
+    if (token.startsWith('--')) {
+      const eqIdx = token.indexOf('=');
+      if (eqIdx > 2) {
+        flags[token.slice(2, eqIdx)] = token.slice(eqIdx + 1);
+      } else {
+        const key = token.slice(2);
+        const next = argv[i + 1];
+        if (next !== undefined && !next.startsWith('--')) {
+          flags[key] = next;
+          i += 1;
+        } else {
+          flags[key] = true;
+        }
+      }
+      continue;
+    }
+    positionals.push(token);
+  }
+
+  return { positionals, flags };
+}
+
+/**
+ * Reads JSON object input from `--input-json`, `--input-file`, or stdin.
+ * @param {Record<string, string | boolean>} flags
+ * @param {boolean} required
+ * @returns {Promise<Record<string, unknown>>}
+ */
+async function readFormInput(flags, required) {
+  let raw = '';
+  if (typeof flags['input-json'] === 'string') {
+    raw = flags['input-json'];
+  } else if (typeof flags['input-file'] === 'string') {
+    const resolved = path.resolve(flags['input-file']);
+    if (!fs.existsSync(resolved)) {
+      throw new CliError('INVALID_ARGS', `Input file not found: ${resolved}`);
+    }
+    raw = fs.readFileSync(resolved, 'utf8');
+  } else if (flags['input-stdin'] === true || (!process.stdin.isTTY && required)) {
+    const chunks = [];
+    for await (const chunk of process.stdin) {
+      chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
+    }
+    raw = Buffer.concat(chunks).toString('utf8');
+  }
+
+  if (!raw.trim()) {
+    if (required) {
+      throw new CliError(
+        'INVALID_ARGS',
+        'Missing form input JSON. Provide --input-json, --input-file, or pipe JSON on stdin.'
+      );
+    }
+    return {};
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `Invalid JSON form input: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new CliError('INVALID_ARGS', 'Form input must be a JSON object mapping field variables to values.');
+  }
+  return /** @type {Record<string, unknown>} */ (parsed);
+}
+
+/**
+ * @param {Record<string, string | boolean>} flags
+ * @param {string} flagName
+ * @returns {Record<string, unknown>}
+ */
+function readOptionalJsonFlag(flags, flagName) {
+  const raw = flags[flagName];
+  if (raw === undefined || raw === false) return {};
+  if (typeof raw !== 'string' || !raw.trim()) {
+    throw new CliError('INVALID_ARGS', `Flag --${flagName} requires a JSON object value.`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new CliError(
+      'INVALID_ARGS',
+      `Invalid JSON for --${flagName}: ${error instanceof Error ? error.message : String(error)}`
+    );
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new CliError('INVALID_ARGS', `Flag --${flagName} must be a JSON object.`);
+  }
+  return /** @type {Record<string, unknown>} */ (parsed);
+}
+
+/**
+ * @param {Array<Record<string, unknown>>} taskTypes
+ * @param {string} taskKind
+ */
+function findTaskType(taskTypes, taskKind) {
+  const kind = taskKind.trim();
+  if (!kind) {
+    throw new CliError('INVALID_ARGS', 'Missing required --task-kind option.');
+  }
+  const matched = taskTypes.find((item) => item && item.task_kind === kind);
+  if (!matched) {
+    throw new CliError(
+      'TASK_KIND_NOT_FOUND',
+      `Unknown task kind '${kind}'. Run \`workstation-cli forms list\` first.`,
+      {
+        task_kind: kind,
+        available_task_kinds: taskTypes.map((item) => item?.task_kind).filter(Boolean),
+      }
+    );
+  }
+  return matched;
+}
+
+/**
+ * Main command dispatcher. Returns structured envelope for stdout/stderr.
+ * @param {string[]} argv
+ * @param {NodeJS.ProcessEnv} [env]
+ */
+export async function runCli(argv, env = process.env) {
+  const { positionals, flags } = parseArgv(argv);
+
+  if (flags.version) {
+    return {
+      exitCode: 0,
+      output: { ok: true, command: 'version', data: { version: CLI_VERSION } },
+    };
+  }
+  if (flags.help || positionals.length === 0) {
+    return { exitCode: 0, text: HELP_TEXT };
+  }
+
+  const config = resolveConfig(flags, env);
+  const client = createWorkstationClient(config);
+  const [group, sub] = positionals;
+
+  if (group === 'doctor') {
+    let health = null;
+    if (config.baseUrl) {
+      try {
+        health = await client.checkHealth();
+      } catch (error) {
+        health = {
+          reachable: false,
+          error: error instanceof Error ? error.message : String(error),
+        };
+      }
+    }
+    const hasCachedToken = Boolean(config.baseUrl && loadAuthToken(config.stateDir, config.baseUrl));
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'doctor',
+        data: {
+          version: CLI_VERSION,
+          base_url: config.baseUrl || null,
+          task_create_endpoint: config.taskCreateEndpoint,
+          source_header: {
+            name: config.sourceHeaderName,
+            value: config.sourceHeaderValue,
+          },
+          user_agent: config.userAgent,
+          auth_mode: config.token
+            ? 'bearer_token'
+            : hasCachedToken
+              ? 'cached_sso_token'
+              : config.serialNumber
+                ? 'aio_sso'
+                : 'none',
+          sn_configured: Boolean(config.serialNumber),
+          token_cached: hasCachedToken,
+          state_dir: config.stateDir,
+          health,
+          workflow: {
+            precheck_enforced: true,
+            revalidate_on_input_change: true,
+          },
+        },
+      },
+    };
+  }
+
+  if (group === 'auth' && sub === 'login') {
+    await client.loginWithSso();
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'auth login',
+        data: {
+          authenticated: true,
+          auth_mode: 'aio_sso',
+          base_url: config.baseUrl,
+          token_cached: true,
+          source_header: {
+            name: config.sourceHeaderName,
+            value: config.sourceHeaderValue,
+          },
+        },
+      },
+    };
+  }
+
+  if (group === 'forms' && sub === 'list') {
+    const taskTypes = await client.listTaskTypes();
+    const forms = taskTypes.map((item) => ({
+      task_kind: item.task_kind,
+      label: resolveLabel(item.label, String(item.task_kind || '')),
+      label_i18n: item.label || null,
+      disable: Boolean(item.disable),
+      order: item.order ?? 0,
+      cooldown_seconds: item.cooldown_seconds ?? 0,
+      field_count: Array.isArray(item.form?.body) ? item.form.body.length : 0,
+      has_conditional_fields: Boolean(item.form?.ifs && Object.keys(item.form.ifs).length > 0),
+      has_precheck_options: Array.isArray(item.precheck_options) && item.precheck_options.length > 0,
+    }));
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'forms list',
+        data: { count: forms.length, forms },
+      },
+    };
+  }
+
+  if (group === 'forms' && sub === 'inspect') {
+    const taskKind = typeof flags['task-kind'] === 'string' ? flags['task-kind'] : '';
+    const input = await readFormInput(flags, false);
+    const taskTypes = await client.listTaskTypes();
+    const schema = findTaskType(taskTypes, taskKind);
+    const evaluation = evaluateForm(schema, input);
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'forms inspect',
+        data: {
+          task_kind: evaluation.taskKind,
+          label: evaluation.label,
+          disabled: evaluation.disabled,
+          valid: evaluation.valid,
+          input_hash: evaluation.inputHash,
+          active_conditions: evaluation.activeConditions,
+          missing_required: evaluation.missingRequired,
+          errors: evaluation.errors,
+          visible_fields: evaluation.visibleFields,
+          normalized_form: evaluation.normalizedForm,
+          precheck_options: Array.isArray(schema.precheck_options) ? schema.precheck_options : [],
+        },
+      },
+    };
+  }
+
+  if (group === 'forms' && sub === 'options') {
+    const taskKind = typeof flags['task-kind'] === 'string' ? flags['task-kind'].trim() : '';
+    if (!taskKind) {
+      throw new CliError('INVALID_ARGS', 'Missing required --task-kind option.');
+    }
+    const data = await client.queryCascadingOptions({
+      taskKind,
+      query: typeof flags.query === 'string' ? flags.query : '',
+      group: typeof flags.group === 'string' ? flags.group : 'default',
+      path: typeof flags.path === 'string' ? flags.path : '',
+      lang: typeof flags.lang === 'string' ? flags.lang : 'zh_Hans',
+      page: typeof flags.page === 'string' ? Number(flags.page) : 1,
+      limit: typeof flags.limit === 'string' ? Number(flags.limit) : 20,
+    });
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'forms options',
+        data,
+      },
+    };
+  }
+
+  if (group === 'files' && sub === 'upload') {
+    const filePath = typeof flags.file === 'string' ? flags.file : '';
+    if (!filePath) {
+      throw new CliError('INVALID_ARGS', 'Missing required --file option.');
+    }
+    const uploaded = await client.uploadFile(filePath);
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'files upload',
+        data: uploaded,
+      },
+    };
+  }
+
+  if (group === 'precheck') {
+    const taskKind = typeof flags['task-kind'] === 'string' ? flags['task-kind'] : '';
+    const input = await readFormInput(flags, true);
+    const taskTypes = await client.listTaskTypes();
+    const schema = findTaskType(taskTypes, taskKind);
+    const evaluation = evaluateForm(schema, input);
+
+    if (!evaluation.valid) {
+      throw new CliError(
+        'SCHEMA_VALIDATION_FAILED',
+        `Form input failed schema validation for '${evaluation.taskKind}'. Fix missing or invalid fields before precheck.`,
+        {
+          task_kind: evaluation.taskKind,
+          input_hash: evaluation.inputHash,
+          missing_required: evaluation.missingRequired,
+          errors: evaluation.errors,
+        }
+      );
+    }
+
+    const remoteResult = await client.runRemotePrecheck(evaluation.taskKind, evaluation.normalizedForm);
+    const requiredPrecheckOptions = resolveRequiredPrecheckOptions(schema, remoteResult.level);
+
+    const record = savePrecheckRecord(config.stateDir, {
+      status: remoteResult.passed ? 'passed' : 'failed',
+      baseUrl: config.baseUrl,
+      taskKind: evaluation.taskKind,
+      inputHash: evaluation.inputHash,
+      normalizedForm: evaluation.normalizedForm,
+      result: remoteResult.result,
+      level: remoteResult.level,
+      title: remoteResult.title,
+      summary: remoteResult.summary,
+      extras: remoteResult.extras,
+      requiredPrecheckOptions,
+      ttlMs: config.precheckTtlMs,
+    });
+
+    if (!remoteResult.passed) {
+      throw new CliError(
+        'PRECHECK_FAILED',
+        remoteResult.summary || `Remote precheck failed for '${evaluation.taskKind}' (result=${remoteResult.result}).`,
+        {
+          precheck_id: record.precheck_id,
+          task_kind: evaluation.taskKind,
+          input_hash: evaluation.inputHash,
+          result: remoteResult.result,
+          level: remoteResult.level,
+          summary: remoteResult.summary,
+        }
+      );
+    }
+
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'precheck',
+        data: {
+          passed: true,
+          precheck_id: record.precheck_id,
+          task_kind: evaluation.taskKind,
+          input_hash: evaluation.inputHash,
+          result: remoteResult.result,
+          level: remoteResult.level,
+          title: remoteResult.title,
+          summary: remoteResult.summary,
+          extras: remoteResult.extras,
+          required_precheck_options: requiredPrecheckOptions,
+          expires_at: record.expires_at,
+        },
+      },
+    };
+  }
+
+  if (group === 'task' && sub === 'create') {
+    const taskKind = typeof flags['task-kind'] === 'string' ? flags['task-kind'] : '';
+    const precheckId = typeof flags['precheck-id'] === 'string' ? flags['precheck-id'] : '';
+    const input = await readFormInput(flags, true);
+    const precheckOptionSelections = readOptionalJsonFlag(flags, 'precheck-options-json');
+
+    if (!precheckId.trim()) {
+      throw new CliError(
+        'PRECHECK_REQUIRED',
+        'Task creation requires a passed precheck. Run `workstation-cli precheck` first and pass --precheck-id <id>.'
+      );
+    }
+
+    const taskTypes = await client.listTaskTypes();
+    const schema = findTaskType(taskTypes, taskKind);
+    const evaluation = evaluateForm(schema, input);
+
+    if (!evaluation.valid) {
+      throw new CliError(
+        'SCHEMA_VALIDATION_FAILED',
+        `Form input failed schema validation for '${evaluation.taskKind}'. Fix missing or invalid fields and re-run precheck.`,
+        {
+          task_kind: evaluation.taskKind,
+          input_hash: evaluation.inputHash,
+          missing_required: evaluation.missingRequired,
+          errors: evaluation.errors,
+        }
+      );
+    }
+
+    const verifiedRecord = verifyPrecheckForTask(config.stateDir, {
+      precheckId,
+      baseUrl: config.baseUrl,
+      taskKind: evaluation.taskKind,
+      currentInputHash: evaluation.inputHash,
+    });
+
+    const requiredPrecheckOptions = resolveRequiredPrecheckOptions(
+      schema,
+      typeof verifiedRecord.level === 'string' ? verifiedRecord.level : null
+    );
+    const optionCheck = validatePrecheckOptionSelections(requiredPrecheckOptions, precheckOptionSelections);
+    if (!optionCheck.valid) {
+      throw new CliError('PRECHECK_OPTIONS_INVALID', 'Missing or invalid required precheck option selections.', {
+        precheck_id: precheckId,
+        errors: optionCheck.errors,
+        required_precheck_options: requiredPrecheckOptions,
+      });
+    }
+
+    const mergedForm = {
+      ...evaluation.normalizedForm,
+      ...(verifiedRecord.extras && typeof verifiedRecord.extras === 'object' ? verifiedRecord.extras : {}),
+      ...optionCheck.normalized,
+    };
+
+    const created = await client.createTask({
+      task_kind: evaluation.taskKind,
+      form: mergedForm,
+    });
+
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'task create',
+        data: {
+          task_id: created.taskId,
+          task_kind: evaluation.taskKind,
+          precheck_id: verifiedRecord.precheck_id,
+          input_hash: evaluation.inputHash,
+          endpoint: created.endpoint,
+          source_header: {
+            name: config.sourceHeaderName,
+            value: config.sourceHeaderValue,
+          },
+          log_id: created.logId,
+        },
+      },
+    };
+  }
+
+  throw new CliError(
+    'INVALID_ARGS',
+    `Unknown command: '${positionals.join(' ')}'. Run \`workstation-cli --help\` for supported commands.`
+  );
+}
+
+async function main() {
+  try {
+    const result = await runCli(process.argv.slice(2), process.env);
+    if (result.text !== undefined) {
+      process.stdout.write(result.text);
+    } else if (result.output !== undefined) {
+      process.stdout.write(`${JSON.stringify(result.output, null, 2)}\n`);
+    }
+    process.exitCode = result.exitCode;
+  } catch (error) {
+    const cliError =
+      error instanceof CliError
+        ? error
+        : new CliError('UNEXPECTED_ERROR', error instanceof Error ? error.message : String(error));
+    process.stderr.write(
+      `${JSON.stringify(
+        {
+          ok: false,
+          error: {
+            code: cliError.code,
+            message: cliError.message,
+            details: cliError.details,
+          },
+        },
+        null,
+        2
+      )}\n`
+    );
+    process.exitCode = 1;
+  }
+}
+
+const isDirectExecution = process.argv[1] && pathToFileURL(fs.realpathSync(process.argv[1])).href === import.meta.url;
+
+if (isDirectExecution) {
+  await main();
+}

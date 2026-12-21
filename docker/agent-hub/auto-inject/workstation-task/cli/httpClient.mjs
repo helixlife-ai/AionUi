@@ -1,0 +1,512 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { CliError, normalizeBaseUrl } from './config.mjs';
+import { clearAuthToken, loadAuthToken, saveAuthToken } from './precheckStore.mjs';
+
+const MIME_BY_EXT = {
+  '.pdf': 'application/pdf',
+  '.doc': 'application/msword',
+  '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  '.xls': 'application/vnd.ms-excel',
+  '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  '.ppt': 'application/vnd.ms-powerpoint',
+  '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  '.csv': 'text/csv',
+  '.tsv': 'text/tab-separated-values',
+  '.txt': 'text/plain',
+  '.md': 'text/markdown',
+  '.json': 'application/json',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.zip': 'application/zip',
+};
+
+/**
+ * Parses a Workstation SSE stream (`POST /api/v1/writing/precheck`).
+ * @param {string} rawText
+ */
+export function parsePrecheckSseText(rawText) {
+  const lines = rawText.split(/\r?\n/);
+  /** @type {string[]} */
+  const disText = [];
+  /** @type {string[]} */
+  const articleText = [];
+  /** @type {string[]} */
+  const content = [];
+  /** @type {Array<Record<string, unknown>>} */
+  const events = [];
+
+  let title = '';
+  let result = '';
+  /** @type {string | null} */
+  let level = null;
+  /** @type {string | null} */
+  let searchFormula = null;
+  /** @type {string | null} */
+  let researchField = null;
+  let done = false;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith(':')) continue;
+    if (!line.startsWith('data:')) continue;
+    const payload = line.slice(5).trim();
+    if (!payload) continue;
+
+    let event;
+    try {
+      event = JSON.parse(payload);
+    } catch {
+      continue;
+    }
+    if (!event || typeof event !== 'object') continue;
+    events.push(event);
+
+    if (typeof event.title === 'string' && event.title) title = event.title;
+    if (typeof event.result === 'string' && event.result) result = event.result;
+    if (typeof event.level === 'string' && event.level) level = event.level;
+    if (typeof event.search_formula === 'string' && event.search_formula) searchFormula = event.search_formula;
+    if (typeof event.research_field === 'string' && event.research_field) researchField = event.research_field;
+    if (typeof event.dis_text === 'string' && event.dis_text.trim()) disText.push(event.dis_text.trim());
+    if (typeof event.article_text === 'string' && event.article_text.trim())
+      articleText.push(event.article_text.trim());
+    if (typeof event.content === 'string' && event.content.trim()) content.push(event.content.trim());
+    if (event.done === true) done = true;
+  }
+
+  const normalizedResult = result.toLowerCase();
+  const passed =
+    done &&
+    normalizedResult !== '' &&
+    normalizedResult !== 'failed' &&
+    normalizedResult !== 'error' &&
+    normalizedResult !== 'rejected';
+
+  const summaryParts = [...disText, ...articleText, ...content];
+  /** @type {Record<string, unknown>} */
+  const extras = {};
+  if (searchFormula) extras._search_formula = searchFormula;
+  if (researchField) extras._research_field = researchField;
+
+  return {
+    passed,
+    done,
+    title,
+    result: result || (passed ? 'success' : 'failed'),
+    level,
+    summary: summaryParts.join('\n'),
+    disText,
+    articleText,
+    content,
+    extras,
+    eventCount: events.length,
+  };
+}
+
+/**
+ * Builds common CLI source headers attached to every Workstation HTTP request.
+ * @param {ReturnType<import('./config.mjs').resolveConfig>} config
+ * @param {string} [bearerToken]
+ * @param {Record<string, string>} [extraHeaders]
+ * @returns {Record<string, string>}
+ */
+export function buildRequestHeaders(config, bearerToken = '', extraHeaders = {}) {
+  /** @type {Record<string, string>} */
+  const headers = {
+    [config.sourceHeaderName]: config.sourceHeaderValue,
+    'User-Agent': config.userAgent,
+    ...extraHeaders,
+  };
+  if (bearerToken) {
+    headers.Authorization = `Bearer ${bearerToken}`;
+  }
+  return headers;
+}
+
+/**
+ * Detects whether a Workstation API error indicates an unauthorized / expired token.
+ * @param {unknown} error
+ * @returns {boolean}
+ */
+function isUnauthorizedError(error) {
+  if (!(error instanceof CliError)) return false;
+  const httpStatus = Number(error.details?.httpStatus || 0);
+  const apiCode = Number(error.details?.apiCode || 0);
+  const msg = String(error.message || '').toLowerCase();
+  return (
+    httpStatus === 401 ||
+    apiCode === 4001 ||
+    apiCode === 4010 ||
+    msg.includes('unauthorized') ||
+    msg.includes('token expired') ||
+    msg.includes('invalid token')
+  );
+}
+
+/**
+ * Creates a Workstation HTTP client bound to a resolved config.
+ * @param {ReturnType<import('./config.mjs').resolveConfig>} config
+ */
+export function createWorkstationClient(config) {
+  let cachedToken = config.token;
+
+  function requireBaseUrl() {
+    return normalizeBaseUrl(config.baseUrl);
+  }
+
+  /**
+   * @param {string} url
+   * @param {RequestInit} init
+   */
+  async function rawFetch(url, init) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), config.timeoutMs);
+    try {
+      return await fetch(url, { ...init, signal: controller.signal });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new CliError('NETWORK_ERROR', `Failed to reach Workstation API (${url}): ${message}`, { url });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Logs in via AIO SSO (`POST /api/v1/auth/login/sso?st=base64(sn|ts)`) and caches
+   * the resulting Bearer JWT in `stateDir/auth.json`.
+   * @param {string} [snOverride]
+   */
+  async function loginWithSso(snOverride) {
+    const sn = (snOverride || config.serialNumber || '').trim();
+    if (!sn) {
+      throw new CliError(
+        'AUTH_REQUIRED',
+        'Missing device serial number (SN). Set AIONUI_SERIAL_NUMBER / SERIAL_NUMBER or pass --sn.'
+      );
+    }
+    const baseUrl = requireBaseUrl();
+    const st = Buffer.from(`${sn}|${Date.now()}`, 'utf8').toString('base64');
+    const url = `${baseUrl}/api/v1/auth/login/sso?st=${encodeURIComponent(st)}`;
+    const response = await rawFetch(url, {
+      method: 'POST',
+      headers: buildRequestHeaders(config, '', { Accept: 'application/json' }),
+    });
+    const body = await parseJsonResponse(response, url);
+    const token =
+      body && typeof body === 'object' && body.data && typeof body.data.access_token === 'string'
+        ? body.data.access_token.trim()
+        : '';
+    if (!token) {
+      throw new CliError('WORKSTATION_API_ERROR', 'SSO login response did not include access_token.', {
+        httpStatus: response.status,
+      });
+    }
+    cachedToken = token;
+    saveAuthToken(config.stateDir, baseUrl, token);
+    return token;
+  }
+
+  /**
+   * Resolves a Bearer token from explicit config, persisted auth cache, or AIO SSO login.
+   * @param {boolean} required
+   * @returns {Promise<string>}
+   */
+  async function ensureToken(required = true) {
+    if (cachedToken) return cachedToken;
+    const baseUrl = requireBaseUrl();
+    const stored = loadAuthToken(config.stateDir, baseUrl);
+    if (stored) {
+      cachedToken = stored;
+      return cachedToken;
+    }
+    if (config.serialNumber) {
+      return await loginWithSso(config.serialNumber);
+    }
+    if (required) {
+      throw new CliError(
+        'AUTH_REQUIRED',
+        'Authentication required. Run `workstation-cli auth login` with AIONUI_SERIAL_NUMBER / SERIAL_NUMBER, or provide WORKSTATION_TOKEN.'
+      );
+    }
+    return '';
+  }
+
+  /**
+   * Executes an authenticated operation and retries once after refreshing the SSO token
+   * when an expired/invalid cached token is rejected and SN is available.
+   * @template T
+   * @param {(token: string) => Promise<T>} operation
+   * @returns {Promise<T>}
+   */
+  async function withAuthRetry(operation) {
+    const token = await ensureToken(true);
+    try {
+      return await operation(token);
+    } catch (error) {
+      if (!isUnauthorizedError(error) || !config.serialNumber || config.token) {
+        throw error;
+      }
+      const baseUrl = requireBaseUrl();
+      cachedToken = '';
+      clearAuthToken(config.stateDir, baseUrl);
+      const refreshed = await loginWithSso(config.serialNumber);
+      return await operation(refreshed);
+    }
+  }
+
+  /**
+   * Parses JSON and checks Workstation's HTTP 200 `{ status: 'error', code, msg }` convention.
+   * @param {Response} response
+   * @param {string} url
+   */
+  async function parseJsonResponse(response, url) {
+    const logId = response.headers.get('x-logid') || null;
+    const text = await response.text();
+    let parsed = null;
+    if (text.trim()) {
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        if (!response.ok) {
+          throw new CliError('WORKSTATION_API_ERROR', `Workstation API returned HTTP ${response.status}: ${text}`, {
+            url,
+            httpStatus: response.status,
+            logId,
+          });
+        }
+        throw new CliError('WORKSTATION_API_ERROR', `Workstation API returned non-JSON body on ${url}.`, {
+          url,
+          httpStatus: response.status,
+          logId,
+        });
+      }
+    }
+
+    if (!response.ok) {
+      const msg =
+        (parsed && typeof parsed === 'object' && (parsed.msg || parsed.message || parsed.detail)) ||
+        `HTTP ${response.status}`;
+      throw new CliError('WORKSTATION_API_ERROR', String(msg), {
+        url,
+        httpStatus: response.status,
+        apiCode: parsed && typeof parsed === 'object' ? (parsed.code ?? null) : null,
+        logId,
+        body: parsed,
+      });
+    }
+
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed) && parsed.status === 'error') {
+      throw new CliError(
+        'WORKSTATION_API_ERROR',
+        String(parsed.msg || parsed.message || 'Workstation business error'),
+        {
+          url,
+          httpStatus: response.status,
+          apiCode: parsed.code ?? null,
+          logId,
+          body: parsed,
+        }
+      );
+    }
+
+    return parsed;
+  }
+
+  /**
+   * Fetches all task form definitions from `GET /api/v1/writing-public/task-types`.
+   * Note: Workstation returns a raw array directly (not wrapped in SuccessResponse).
+   */
+  async function listTaskTypes() {
+    const baseUrl = requireBaseUrl();
+    const token = await ensureToken(false);
+    const url = `${baseUrl}/api/v1/writing-public/task-types`;
+    const response = await rawFetch(url, {
+      method: 'GET',
+      headers: buildRequestHeaders(config, token, { Accept: 'application/json' }),
+    });
+    const body = await parseJsonResponse(response, url);
+    if (Array.isArray(body)) {
+      return body;
+    }
+    if (body && typeof body === 'object' && Array.isArray(body.data)) {
+      return body.data;
+    }
+    throw new CliError('WORKSTATION_API_ERROR', 'Unexpected task-types response format (expected array).', { url });
+  }
+
+  /**
+   * Queries cascading select options from `GET /api/v1/form/cascading-option`.
+   * @param {{ taskKind: string, query?: string, group?: string, path?: string, lang?: string, page?: number, limit?: number }} params
+   */
+  async function queryCascadingOptions(params) {
+    const baseUrl = requireBaseUrl();
+    const qs = new URLSearchParams({
+      task_kind: params.taskKind,
+      query: params.query ?? '',
+      group: params.group ?? 'default',
+      path: params.path ?? '',
+      lang: params.lang ?? 'zh_Hans',
+      page: String(params.page ?? 1),
+      limit: String(params.limit ?? 20),
+    });
+    const url = `${baseUrl}/api/v1/form/cascading-option?${qs.toString()}`;
+    return await withAuthRetry(async (token) => {
+      const response = await rawFetch(url, {
+        method: 'GET',
+        headers: buildRequestHeaders(config, token, { Accept: 'application/json' }),
+      });
+      const body = await parseJsonResponse(response, url);
+      return body && typeof body === 'object' && 'data' in body ? body.data : body;
+    });
+  }
+
+  /**
+   * Uploads a local file via `POST /api/v1/file`.
+   * @param {string} filePath
+   */
+  async function uploadFile(filePath) {
+    const resolvedPath = path.resolve(filePath);
+    if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
+      throw new CliError('INVALID_ARGS', `File does not exist: ${resolvedPath}`);
+    }
+    const baseUrl = requireBaseUrl();
+    const filename = path.basename(resolvedPath);
+    const ext = path.extname(filename).toLowerCase();
+    const mimeType = MIME_BY_EXT[ext] || 'application/octet-stream';
+    const bytes = fs.readFileSync(resolvedPath);
+    const url = `${baseUrl}/api/v1/file`;
+
+    return await withAuthRetry(async (token) => {
+      const formData = new FormData();
+      formData.append('file', new Blob([bytes], { type: mimeType }), filename);
+      const response = await rawFetch(url, {
+        method: 'POST',
+        headers: buildRequestHeaders(config, token, { Accept: 'application/json' }),
+        body: formData,
+      });
+      const body = await parseJsonResponse(response, url);
+      return body && typeof body === 'object' && 'data' in body ? body.data : body;
+    });
+  }
+
+  /**
+   * Calls `POST /api/v1/writing/precheck` and consumes the SSE response.
+   * @param {string} taskKind
+   * @param {Record<string, unknown>} taskInput
+   */
+  async function runRemotePrecheck(taskKind, taskInput) {
+    const baseUrl = requireBaseUrl();
+    const url = `${baseUrl}/api/v1/writing/precheck`;
+
+    return await withAuthRetry(async (token) => {
+      const response = await rawFetch(url, {
+        method: 'POST',
+        headers: buildRequestHeaders(config, token, {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        }),
+        body: JSON.stringify({
+          task_type: taskKind,
+          task_input: taskInput,
+        }),
+      });
+
+      const contentType = (response.headers.get('content-type') || '').toLowerCase();
+      if (!response.ok || contentType.includes('application/json')) {
+        const parsed = await parseJsonResponse(response, url);
+        if (parsed && typeof parsed === 'object' && typeof parsed.result === 'string') {
+          const resultLower = parsed.result.toLowerCase();
+          const passed = resultLower !== 'failed' && resultLower !== 'error' && resultLower !== 'rejected';
+          return {
+            passed,
+            done: true,
+            title: String(parsed.title || ''),
+            result: parsed.result,
+            level: typeof parsed.level === 'string' ? parsed.level : null,
+            summary: String(parsed.dis_text || parsed.content || ''),
+            disText: parsed.dis_text ? [String(parsed.dis_text)] : [],
+            articleText: parsed.article_text ? [String(parsed.article_text)] : [],
+            content: parsed.content ? [String(parsed.content)] : [],
+            extras: {},
+            eventCount: 1,
+          };
+        }
+        throw new CliError('PRECHECK_FAILED', 'Unexpected JSON response from precheck endpoint.', {
+          url,
+          body: parsed,
+        });
+      }
+
+      const rawText = await response.text();
+      const parsed = parsePrecheckSseText(rawText);
+      if (parsed.eventCount === 0) {
+        throw new CliError('PRECHECK_FAILED', 'Precheck endpoint returned an empty event stream.', { url });
+      }
+      return parsed;
+    });
+  }
+
+  /**
+   * Creates a Workstation task via `POST /api/v1/writing` using `{ task_kind, form }`.
+   * @param {{ task_kind: string, form: Record<string, unknown> }} payload
+   */
+  async function createTask(payload) {
+    const baseUrl = requireBaseUrl();
+    const endpoint = config.taskCreateEndpoint;
+    const url = `${baseUrl}${endpoint}`;
+
+    return await withAuthRetry(async (token) => {
+      const response = await rawFetch(url, {
+        method: 'POST',
+        headers: buildRequestHeaders(config, token, {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        }),
+        body: JSON.stringify(payload),
+      });
+      const body = await parseJsonResponse(response, url);
+      const data = body && typeof body === 'object' && 'data' in body ? body.data : body;
+      const taskId = data && typeof data === 'object' && 'task_id' in data ? String(data.task_id || '') : '';
+      if (!taskId) {
+        throw new CliError('WORKSTATION_API_ERROR', 'Task creation response did not include task_id.', {
+          url,
+          body,
+          logId: response.headers.get('x-logid') || null,
+        });
+      }
+      return {
+        endpoint,
+        url,
+        taskId,
+        data,
+        logId: response.headers.get('x-logid') || null,
+      };
+    });
+  }
+
+  async function checkHealth() {
+    const baseUrl = requireBaseUrl();
+    const url = `${baseUrl}/health`;
+    const response = await rawFetch(url, {
+      method: 'GET',
+      headers: buildRequestHeaders(config, ''),
+    });
+    const text = await response.text();
+    return {
+      reachable: response.ok,
+      httpStatus: response.status,
+      body: text.trim(),
+    };
+  }
+
+  return {
+    loginWithSso,
+    listTaskTypes,
+    queryCascadingOptions,
+    uploadFile,
+    runRemotePrecheck,
+    createTask,
+    checkHealth,
+  };
+}
