@@ -23,6 +23,8 @@ Usage:
   workstation-cli files upload --file PATH
   workstation-cli precheck --task-kind KIND (--input-json JSON | --input-file PATH | --input-stdin)
   workstation-cli task create --task-kind KIND --precheck-id ID (--input-json JSON | --input-file PATH | --input-stdin) [--precheck-options-json JSON]
+  workstation-cli task list [--kind KIND] [--page N] [--limit N] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD]
+  workstation-cli task result --task-id ID [--output PATH.md] [--export-docx PATH.docx]
 
 Global options:
   --base-url URL          Workstation API base URL (default: https://newidea-workstation-dev.jova.bio; env: WORKSTATION_BASE_URL)
@@ -185,6 +187,75 @@ function findTaskType(taskTypes, taskKind) {
     );
   }
   return matched;
+}
+
+/**
+ * Parses an optional positive integer CLI flag.
+ * @param {Record<string, string | boolean>} flags
+ * @param {string} flagName
+ * @param {number} defaultValue
+ * @param {number} [maxValue]
+ */
+function readPositiveIntFlag(flags, flagName, defaultValue, maxValue) {
+  const raw = flags[flagName];
+  if (raw === undefined || raw === false) return defaultValue;
+  if (typeof raw !== 'string' || !/^\d+$/.test(raw.trim())) {
+    throw new CliError('INVALID_ARGS', `Flag --${flagName} must be a positive integer.`);
+  }
+  const value = Number(raw.trim());
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new CliError('INVALID_ARGS', `Flag --${flagName} must be >= 1.`);
+  }
+  if (maxValue !== undefined && value > maxValue) {
+    throw new CliError('INVALID_ARGS', `Flag --${flagName} must be <= ${maxValue}.`);
+  }
+  return value;
+}
+
+/**
+ * Normalizes a task item returned by `GET /api/v1/writing`.
+ * @param {Record<string, unknown>} item
+ */
+function normalizeTaskSummary(item) {
+  return {
+    task_id: String(item.id || item.task_id || ''),
+    name: typeof item.name === 'string' ? item.name : '',
+    description: typeof item.description === 'string' ? item.description : '',
+    task_kind: typeof item.kind === 'string' ? item.kind : typeof item.task_kind === 'string' ? item.task_kind : '',
+    tag: typeof item.tag === 'string' ? item.tag : '',
+    status: item.status ?? null,
+    running_rate: typeof item.running_rate === 'number' ? item.running_rate : null,
+    running_remaining: typeof item.running_remaining === 'number' ? item.running_remaining : null,
+    error_msg: typeof item.error_msg === 'string' && item.error_msg ? item.error_msg : null,
+    created_at: item.created_at ?? null,
+    start_at: item.start_at ?? null,
+    end_at: item.end_at ?? null,
+    resource_package_uri:
+      typeof item.resource_package_uri === 'string' && item.resource_package_uri ? item.resource_package_uri : null,
+  };
+}
+
+/**
+ * Assembles a full Markdown document from Workstation's `WritingResult` payload,
+ * matching `DefaultHandler.build_all_text` on the Workstation backend.
+ * @param {Record<string, unknown> | null | undefined} result
+ */
+export function buildMarkdownDocument(result) {
+  if (!result || typeof result !== 'object') {
+    return { markdown: '', referenceCount: 0 };
+  }
+  const body = typeof result.text === 'string' ? result.text : '';
+  const references = Array.isArray(result.reference)
+    ? result.reference.map((ref) => String(ref || '').trim()).filter(Boolean)
+    : [];
+
+  if (references.length === 0) {
+    return { markdown: body, referenceCount: 0 };
+  }
+
+  const refSection = `## 参考文献\n${references.join('\n')}`;
+  const markdown = body.trim() ? `${body.trimEnd()}\n\n${refSection}\n` : `${refSection}\n`;
+  return { markdown, referenceCount: references.length };
 }
 
 /**
@@ -525,6 +596,127 @@ export async function runCli(argv, env = process.env) {
             value: config.sourceHeaderValue,
           },
           log_id: created.logId,
+        },
+      },
+    };
+  }
+
+  if (group === 'task' && sub === 'list') {
+    const page = readPositiveIntFlag(flags, 'page', 1);
+    const limit = readPositiveIntFlag(flags, 'limit', 10, 60);
+    const kind = typeof flags.kind === 'string' ? flags.kind.trim() : '';
+    const startDate = typeof flags['start-date'] === 'string' ? flags['start-date'].trim() : '';
+    const endDate = typeof flags['end-date'] === 'string' ? flags['end-date'].trim() : '';
+
+    const listed = await client.listTasks({ page, limit, kind, startDate, endDate });
+    const rawItems = Array.isArray(listed.data?.items)
+      ? listed.data.items
+      : Array.isArray(listed.data)
+        ? listed.data
+        : [];
+    const tasks = rawItems
+      .filter((item) => item && typeof item === 'object')
+      .map((item) => normalizeTaskSummary(/** @type {Record<string, unknown>} */ (item)));
+
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'task list',
+        data: {
+          page: typeof listed.data?.page === 'number' ? listed.data.page : page,
+          limit: typeof listed.data?.limit === 'number' ? listed.data.limit : limit,
+          total: typeof listed.data?.total === 'number' ? listed.data.total : tasks.length,
+          has_more: Boolean(listed.data?.has_more),
+          count: tasks.length,
+          tasks,
+          log_id: listed.logId,
+        },
+      },
+    };
+  }
+
+  if (group === 'task' && sub === 'result') {
+    const taskId = typeof flags['task-id'] === 'string' ? flags['task-id'].trim() : '';
+    if (!taskId) {
+      throw new CliError('INVALID_ARGS', 'Missing required --task-id option.');
+    }
+    const outputFlag = typeof flags.output === 'string' ? flags.output.trim() : '';
+    const exportDocxFlag = typeof flags['export-docx'] === 'string' ? flags['export-docx'].trim() : '';
+
+    let fetched;
+    try {
+      fetched = await client.getTaskResult(taskId);
+    } catch (error) {
+      if (error instanceof CliError && error.code === 'TASK_NOT_FINISHED') {
+        let taskSummary = null;
+        try {
+          const listed = await client.listTasks({ page: 1, limit: 20 });
+          const rawItems = Array.isArray(listed.data?.items) ? listed.data.items : [];
+          const matched = rawItems.find((item) => item && String(item.id || item.task_id || '') === taskId);
+          if (matched && typeof matched === 'object') {
+            taskSummary = normalizeTaskSummary(/** @type {Record<string, unknown>} */ (matched));
+          }
+        } catch {
+          // Best-effort status enrichment only; preserve original TASK_NOT_FINISHED error.
+        }
+        throw new CliError('TASK_NOT_FINISHED', error.message, {
+          ...error.details,
+          task: taskSummary,
+        });
+      }
+      throw error;
+    }
+
+    const payload = fetched.data && typeof fetched.data === 'object' ? fetched.data : {};
+    const resultObj =
+      payload.result && typeof payload.result === 'object'
+        ? /** @type {Record<string, unknown>} */ (payload.result)
+        : {};
+    const { markdown, referenceCount } = buildMarkdownDocument(resultObj);
+    const files = Array.isArray(resultObj.files) ? resultObj.files : [];
+    const delivers = Array.isArray(payload.delivers) ? payload.delivers : [];
+
+    let savedPath = null;
+    let markdownBytes = Buffer.byteLength(markdown, 'utf8');
+    if (outputFlag) {
+      savedPath = path.resolve(outputFlag);
+      fs.mkdirSync(path.dirname(savedPath), { recursive: true });
+      fs.writeFileSync(savedPath, markdown, 'utf8');
+      markdownBytes = Buffer.byteLength(markdown, 'utf8');
+    }
+
+    let docxExport = null;
+    if (exportDocxFlag) {
+      const exported = await client.exportTaskDocx(taskId, exportDocxFlag, path.basename(exportDocxFlag));
+      docxExport = {
+        output_path: exported.outputPath,
+        bytes: exported.bytes,
+        content_type: exported.contentType,
+      };
+    }
+
+    const preview = markdown.length > 500 ? `${markdown.slice(0, 500)}...` : markdown;
+
+    return {
+      exitCode: 0,
+      output: {
+        ok: true,
+        command: 'task result',
+        data: {
+          task_id: taskId,
+          task_kind: typeof payload.task_kind === 'string' ? payload.task_kind : '',
+          label: resolveLabel(payload.label, typeof payload.task_kind === 'string' ? payload.task_kind : ''),
+          status: 'finished',
+          output_path: savedPath,
+          markdown_length: markdown.length,
+          markdown_bytes: markdownBytes,
+          reference_count: referenceCount,
+          ...(savedPath ? { markdown_preview: preview } : { markdown }),
+          files,
+          delivers,
+          docx_export: docxExport,
+          log_id: fetched.logId,
         },
       },
     };

@@ -503,15 +503,80 @@ export async function startMockWorkstationServer(options = {}) {
       return;
     }
 
+    if (method === 'GET' && pathname === '/api/v1/writing') {
+      if (!verifyBearerAuth(req, res)) return;
+      const page = Math.max(1, Number(parsedUrl.searchParams.get('page') || 1));
+      const limit = Math.max(1, Number(parsedUrl.searchParams.get('limit') || 10));
+      const kind = (parsedUrl.searchParams.get('kind') || '').trim();
+
+      const filtered = [...tasks].reverse().filter((item) => (!kind ? true : item.task_kind === kind));
+      const offset = (page - 1) * limit;
+      const slice = filtered.slice(offset, offset + limit).map((item) => ({
+        id: item.task_id,
+        name: item.name,
+        description: item.description,
+        tag: item.task_kind,
+        kind: item.task_kind,
+        status: item.status,
+        error_msg: item.error_msg,
+        created_at: item.created_at_ts,
+        start_at: item.start_at_ts,
+        end_at: item.end_at_ts,
+        running_rate: item.running_rate,
+        running_remaining: item.running_remaining,
+        total_token: 0,
+        resource_package_uri: '',
+        resource_package_preview: [],
+      }));
+
+      sendJson(res, 200, {
+        status: 'success',
+        code: 2000,
+        msg: '',
+        data: {
+          page,
+          limit,
+          total: filtered.length,
+          has_more: filtered.length > page * limit,
+          items: slice,
+        },
+      });
+      return;
+    }
+
     if (method === 'POST' && pathname === '/api/v1/writing') {
       if (!verifyBearerAuth(req, res)) return;
+      const nowSec = Math.floor(Date.now() / 1000);
+      const taskKind = parsedBody?.task_kind || '';
+      const form = parsedBody?.form || {};
+      const title =
+        (typeof form.title === 'string' && form.title) ||
+        (typeof form.primary_topic === 'string' && form.primary_topic) ||
+        (typeof form.summary === 'string' && form.summary) ||
+        taskKind ||
+        'Untitled Task';
       const taskRecord = {
         task_id: crypto.randomUUID(),
-        task_kind: parsedBody?.task_kind || '',
-        form: parsedBody?.form || {},
+        task_kind: taskKind,
+        name: title,
+        description: `${taskKind} task`,
+        form,
+        status: 'running',
+        running_rate: 45,
+        running_remaining: 180,
+        error_msg: null,
+        finished: false,
+        result_text: '',
+        result_references: [],
+        result_files: [],
+        delivers: [],
+        docx_bytes: Buffer.from('PK\x03\x04mock-docx-content'),
         client_source: req.headers['x-client-source'] || null,
         authorization: req.headers.authorization || null,
         created_at: new Date().toISOString(),
+        created_at_ts: nowSec,
+        start_at_ts: nowSec,
+        end_at_ts: null,
       };
       tasks.push(taskRecord);
       sendJson(res, 200, {
@@ -519,6 +584,62 @@ export async function startMockWorkstationServer(options = {}) {
         code: 2000,
         msg: '',
         data: { task_id: taskRecord.task_id },
+      });
+      return;
+    }
+
+    const exportMatch = pathname.match(/^\/api\/v1\/writing\/([^/]+)\/text\/export$/);
+    if (method === 'GET' && exportMatch) {
+      if (!verifyBearerAuth(req, res)) return;
+      const taskId = decodeURIComponent(exportMatch[1]);
+      const found = tasks.find((t) => t.task_id === taskId);
+      if (!found) {
+        sendJson(res, 200, { status: 'error', code: 501001, msg: 'Task not found' });
+        return;
+      }
+      if (!found.finished) {
+        sendJson(res, 200, { status: 'error', code: 501002, msg: 'Task not finished' });
+        return;
+      }
+      const filename = parsedUrl.searchParams.get('filename') || 'output.docx';
+      res.writeHead(200, {
+        'Content-Type': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'Content-Disposition': `attachment; filename="${encodeURIComponent(filename)}"`,
+        'X-LogId': 'mock-log-export',
+      });
+      res.end(found.docx_bytes);
+      return;
+    }
+
+    const resultMatch = pathname.match(/^\/api\/v1\/writing\/([^/]+)$/);
+    if (method === 'GET' && resultMatch) {
+      if (!verifyBearerAuth(req, res)) return;
+      const taskId = decodeURIComponent(resultMatch[1]);
+      const found = tasks.find((t) => t.task_id === taskId);
+      if (!found) {
+        sendJson(res, 200, { status: 'error', code: 501001, msg: 'Task not found' });
+        return;
+      }
+      if (!found.finished) {
+        sendJson(res, 200, { status: 'error', code: 501002, msg: 'Task not finished' });
+        return;
+      }
+      const matchedSchema = taskTypes.find((item) => item.task_kind === found.task_kind);
+      sendJson(res, 200, {
+        status: 'success',
+        code: 2000,
+        msg: '',
+        data: {
+          task_kind: found.task_kind,
+          label: matchedSchema?.label || found.task_kind,
+          result: {
+            task_id: found.task_id,
+            text: found.result_text,
+            reference: found.result_references,
+            files: found.result_files,
+          },
+          delivers: found.delivers,
+        },
       });
       return;
     }
@@ -538,6 +659,30 @@ export async function startMockWorkstationServer(options = {}) {
     tasks,
     issuedTokens,
     uploadedFiles,
+    /**
+     * Marks a created mock task as finished and attaches its Markdown result.
+     * @param {string} taskId
+     * @param {{ text?: string, reference?: string[], files?: unknown[], delivers?: unknown[], docxBytes?: Buffer }} [overrides]
+     */
+    completeTask(taskId, overrides = {}) {
+      const found = tasks.find((t) => t.task_id === taskId);
+      if (!found) {
+        throw new Error(`Mock task not found: ${taskId}`);
+      }
+      found.finished = true;
+      found.status = 'success';
+      found.running_rate = 100;
+      found.running_remaining = 0;
+      found.end_at_ts = Math.floor(Date.now() / 1000);
+      found.result_text = overrides.text ?? `# ${found.name}\n\n任务已完成，这是生成的 Markdown 报告正文。`;
+      found.result_references = overrides.reference ?? ['[1] Example Reference A', '[2] Example Reference B'];
+      found.result_files = overrides.files ?? [];
+      found.delivers = overrides.delivers ?? [];
+      if (overrides.docxBytes) {
+        found.docx_bytes = overrides.docxBytes;
+      }
+      return found;
+    },
     async close() {
       await new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
     },

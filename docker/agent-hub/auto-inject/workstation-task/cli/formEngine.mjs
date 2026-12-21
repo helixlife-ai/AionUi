@@ -2,6 +2,12 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 
 const MAX_IFS_ITERATIONS = 24;
+const MAX_UPLOAD_FILE_BYTES = 15 * 1024 * 1024;
+const DEFAULT_UPLOAD_MAX_FILES = 10;
+const MAIN_VAR_NAME_MAX_LENGTH = 48;
+const MAIN_VAR_NAME_PATTERN = /^[A-Za-z0-9-]+$/;
+const PLACEHOLDER_RANGE_RE = /(\d+)\s*[-~—到至]\s*(\d+)\s*(?:个)?(?:字符|字)/;
+const PLACEHOLDER_MIN_RE = /(?:至少|不少于|最少|最低)\s*(\d+)\s*(?:个)?(?:字符|字)/;
 
 /**
  * Produces a deterministic JSON representation with recursively sorted object
@@ -143,6 +149,50 @@ function applyOptionSetFields(fields, values, activeConditions) {
 }
 
 /**
+ * Resolves the minimum character length for a text field from explicit schema
+ * `min_length` or from Workstation placeholder range hints (e.g. "10-300个字符",
+ * "字数10-5000字").
+ * @param {Record<string, unknown>} field
+ * @param {number | null} maxLength
+ * @returns {number | null}
+ */
+export function resolveMinLength(field, maxLength = null) {
+  if (typeof field.min_length === 'number' && Number.isFinite(field.min_length) && field.min_length > 0) {
+    return Math.trunc(field.min_length);
+  }
+  const type = String(field.type || 'text-input');
+  if (type !== 'text-input' && type !== 'single-input') {
+    return null;
+  }
+  const placeholder = typeof field.placeholder === 'string' ? field.placeholder : '';
+  if (!placeholder) {
+    return null;
+  }
+  const rangeMatch = PLACEHOLDER_RANGE_RE.exec(placeholder);
+  if (rangeMatch) {
+    const min = Number(rangeMatch[1]);
+    const max = Number(rangeMatch[2]);
+    if (
+      Number.isFinite(min) &&
+      Number.isFinite(max) &&
+      min > 0 &&
+      min <= max &&
+      (maxLength === null || min <= maxLength)
+    ) {
+      return min;
+    }
+  }
+  const minMatch = PLACEHOLDER_MIN_RE.exec(placeholder);
+  if (minMatch) {
+    const min = Number(minMatch[1]);
+    if (Number.isFinite(min) && min > 0 && (maxLength === null || min <= maxLength)) {
+      return min;
+    }
+  }
+  return null;
+}
+
+/**
  * Extracts file extension (lowercase, leading dot) from an upload item if known.
  * @param {unknown} item
  * @returns {string | null}
@@ -257,6 +307,11 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
     });
   }
 
+  const clinicalExposureRequired =
+    taskKind === 'ClinicalProposal' &&
+    !isEmptyValue(workingValues.exposure_range1) &&
+    !isEmptyValue(workingValues.exposure_range2);
+
   const visibleFields = visibleRawFields.map((field) => {
     const variable = String(field.variable);
     const label = resolveLabel(field.label, variable);
@@ -269,15 +324,27 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
         label: resolveLabel(opt.label, String(opt.value ?? '')),
         disable: Boolean(opt.disable),
       }));
+    const rawMaxLength = typeof field.max_length === 'number' ? field.max_length : null;
+    const effectiveMaxLength =
+      variable === 'main_var_name'
+        ? (rawMaxLength ?? MAIN_VAR_NAME_MAX_LENGTH)
+        : type === 'upload'
+          ? (rawMaxLength ?? DEFAULT_UPLOAD_MAX_FILES)
+          : rawMaxLength;
+    const minLength = resolveMinLength(field, effectiveMaxLength);
+    const conditionallyRequired =
+      clinicalExposureRequired && (variable === 'exposure_type1' || variable === 'exposure_type2');
 
     return {
       variable,
       label,
       type,
-      required: Boolean(field.required),
+      required: Boolean(field.required) || conditionallyRequired,
       disable: Boolean(field.disable),
       default: field.default ?? null,
-      max_length: typeof field.max_length === 'number' ? field.max_length : null,
+      min_length: minLength,
+      max_length: effectiveMaxLength,
+      pattern: variable === 'main_var_name' ? MAIN_VAR_NAME_PATTERN.source : null,
       placeholder: typeof field.placeholder === 'string' ? field.placeholder : null,
       group_name: typeof field.group_name === 'string' ? field.group_name : null,
       dependencies: Array.isArray(field.dependencies) ? field.dependencies.map(String) : [],
@@ -335,6 +402,14 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
       }
     }
 
+    if (field.min_length !== null && typeof normalizedVal === 'string' && normalizedVal.length < field.min_length) {
+      errors.push({
+        field: field.variable,
+        code: 'MIN_LENGTH_NOT_MET',
+        message: `Field '${field.variable}' (${field.label}) requires at least ${field.min_length} characters (got ${normalizedVal.length}).`,
+      });
+    }
+
     if (field.max_length !== null) {
       if (typeof normalizedVal === 'string' && normalizedVal.length > field.max_length) {
         errors.push({
@@ -349,6 +424,18 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
           message: `Field '${field.variable}' (${field.label}) exceeds max items ${field.max_length} (got ${normalizedVal.length}).`,
         });
       }
+    }
+
+    if (
+      field.variable === 'main_var_name' &&
+      typeof normalizedVal === 'string' &&
+      !MAIN_VAR_NAME_PATTERN.test(normalizedVal)
+    ) {
+      errors.push({
+        field: field.variable,
+        code: 'INVALID_FORMAT',
+        message: `Field '${field.variable}' (${field.label}) only allows English letters, digits, and hyphens (-).`,
+      });
     }
 
     if (field.options.length > 0) {
@@ -396,21 +483,35 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
           code: 'INVALID_UPLOAD_VALUE',
           message: `Upload field '${field.variable}' (${field.label}) must be an array of uploaded file IDs or file objects.`,
         });
-      } else if (field.support_types.length > 0) {
-        const allowed = new Set(
-          field.support_types.map((ext) => {
-            const lower = ext.trim().toLowerCase();
-            return lower.startsWith('.') ? lower : `.${lower}`;
-          })
-        );
+      } else {
+        if (field.support_types.length > 0) {
+          const allowed = new Set(
+            field.support_types.map((ext) => {
+              const lower = ext.trim().toLowerCase();
+              return lower.startsWith('.') ? lower : `.${lower}`;
+            })
+          );
+          for (const item of normalizedVal) {
+            const ext = extractUploadExtension(item);
+            if (ext && !allowed.has(ext)) {
+              errors.push({
+                field: field.variable,
+                code: 'UNSUPPORTED_FILE_TYPE',
+                message: `Upload field '${field.variable}' (${field.label}) does not allow file type '${ext}'. Allowed: ${[...allowed].join(', ')}.`,
+              });
+            }
+          }
+        }
         for (const item of normalizedVal) {
-          const ext = extractUploadExtension(item);
-          if (ext && !allowed.has(ext)) {
-            errors.push({
-              field: field.variable,
-              code: 'UNSUPPORTED_FILE_TYPE',
-              message: `Upload field '${field.variable}' (${field.label}) does not allow file type '${ext}'. Allowed: ${[...allowed].join(', ')}.`,
-            });
+          if (item && typeof item === 'object') {
+            const size = /** @type {Record<string, unknown>} */ (item).size;
+            if (typeof size === 'number' && size > MAX_UPLOAD_FILE_BYTES) {
+              errors.push({
+                field: field.variable,
+                code: 'FILE_TOO_LARGE',
+                message: `Upload field '${field.variable}' (${field.label}) has a file exceeding the 15 MB limit (${size} bytes).`,
+              });
+            }
           }
         }
       }

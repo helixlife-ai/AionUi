@@ -511,6 +511,106 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     expect(server.tasks).toHaveLength(1);
     expect(createdTask.stdout.data.task_id).toBe(server.tasks[0].task_id);
   });
+
+  it('lists tasks, reports TASK_NOT_FINISHED with progress before completion, and fetches Markdown + DOCX after completion', async () => {
+    const server = await startMockWorkstationServer();
+    cleanups.push(() => server.close());
+    const stateDir = makeTempDir('ws-cli-result-state-');
+
+    const baseEnv = {
+      WORKSTATION_BASE_URL: server.baseUrl,
+      WORKSTATION_STATE_DIR: stateDir,
+      AIONUI_SERIAL_NUMBER: 'SN-RESULT-01',
+    };
+
+    const inputJson = JSON.stringify({ title: '2026 研究综述', language: 'zh' });
+    const precheck = await runWorkstationCli(
+      ['precheck', '--task-kind', 'GenericReport', '--input-json', inputJson],
+      baseEnv
+    );
+    expect(precheck.exitCode).toBe(0);
+
+    const created = await runWorkstationCli(
+      [
+        'task',
+        'create',
+        '--task-kind',
+        'GenericReport',
+        '--precheck-id',
+        precheck.stdout.data.precheck_id,
+        '--input-json',
+        inputJson,
+      ],
+      baseEnv
+    );
+    expect(created.exitCode).toBe(0);
+    const taskId = created.stdout.data.task_id;
+
+    // 1. task list shows the running task
+    const listed = await runWorkstationCli(['task', 'list', '--kind', 'GenericReport', '--limit', '5'], baseEnv);
+    expect(listed.exitCode).toBe(0);
+    expect(listed.stdout.data.count).toBe(1);
+    expect(listed.stdout.data.tasks[0]).toMatchObject({
+      task_id: taskId,
+      name: '2026 研究综述',
+      task_kind: 'GenericReport',
+      status: 'running',
+      running_rate: 45,
+    });
+
+    // 2. task result before completion returns TASK_NOT_FINISHED with enriched task progress
+    const pendingResult = await runWorkstationCli(['task', 'result', '--task-id', taskId], baseEnv);
+    expect(pendingResult.exitCode).toBe(1);
+    expect(pendingResult.stderr.error.code).toBe('TASK_NOT_FINISHED');
+    expect(pendingResult.stderr.error.details.task).toMatchObject({
+      task_id: taskId,
+      status: 'running',
+      running_rate: 45,
+      running_remaining: 180,
+    });
+
+    // 3. task result for non-existent task returns TASK_NOT_FOUND
+    const missingResult = await runWorkstationCli(
+      ['task', 'result', '--task-id', '00000000-0000-0000-0000-000000000000'],
+      baseEnv
+    );
+    expect(missingResult.exitCode).toBe(1);
+    expect(missingResult.stderr.error.code).toBe('TASK_NOT_FOUND');
+
+    // 4. Complete the task and fetch inline Markdown (without --output)
+    server.completeTask(taskId, {
+      text: '# 2026 研究综述\n\n这里是完整的 Markdown 正文。',
+      reference: ['[1] Smith et al. 2025', '[2] Chen et al. 2026'],
+      files: [{ variable: 'report', filename: 'summary.pdf', url: 'https://oss.example/summary.pdf' }],
+    });
+
+    const inlineResult = await runWorkstationCli(['task', 'result', '--task-id', taskId], baseEnv);
+    expect(inlineResult.exitCode).toBe(0);
+    expect(inlineResult.stdout.data.status).toBe('finished');
+    expect(inlineResult.stdout.data.reference_count).toBe(2);
+    expect(inlineResult.stdout.data.markdown).toContain('# 2026 研究综述');
+    expect(inlineResult.stdout.data.markdown).toContain('## 参考文献');
+    expect(inlineResult.stdout.data.markdown).toContain('[2] Chen et al. 2026');
+    expect(inlineResult.stdout.data.files).toHaveLength(1);
+
+    // 5. Save Markdown to --output and export DOCX via --export-docx
+    const outDir = makeTempDir('ws-cli-result-out-');
+    const mdPath = path.join(outDir, 'nested', 'report.md');
+    const docxPath = path.join(outDir, 'nested', 'report.docx');
+    const savedResult = await runWorkstationCli(
+      ['task', 'result', '--task-id', taskId, '--output', mdPath, '--export-docx', docxPath],
+      baseEnv
+    );
+    expect(savedResult.exitCode).toBe(0);
+    expect(savedResult.stdout.data.output_path).toBe(mdPath);
+    expect(savedResult.stdout.data.markdown).toBeUndefined();
+    expect(savedResult.stdout.data.markdown_preview).toContain('# 2026 研究综述');
+    expect(savedResult.stdout.data.docx_export).toMatchObject({
+      output_path: docxPath,
+    });
+    expect(fs.readFileSync(mdPath, 'utf8')).toContain('## 参考文献\n[1] Smith et al. 2025\n[2] Chen et al. 2026');
+    expect(fs.readFileSync(docxPath).toString('utf8')).toContain('mock-docx-content');
+  });
 });
 
 describe('Agent Hub skill & CLI packaging', () => {
@@ -523,6 +623,10 @@ describe('Agent Hub skill & CLI packaging', () => {
     expect(skillContent).toContain('workstation-cli forms list');
     expect(skillContent).toContain('workstation-cli precheck');
     expect(skillContent).toContain('workstation-cli task create');
+    expect(skillContent).toContain('workstation-cli task list');
+    expect(skillContent).toContain('workstation-cli task result');
+    expect(skillContent).toContain('[AIONUI_CHANNEL_SEND]');
+    expect(skillContent).toContain('config cron jobs delete');
     expect(skillContent).not.toContain('draft create');
 
     const autoInjectDirs = fs

@@ -443,6 +443,19 @@ export function createWorkstationClient(config) {
     if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isFile()) {
       throw new CliError('INVALID_ARGS', `File does not exist: ${resolvedPath}`);
     }
+    const stat = fs.statSync(resolvedPath);
+    const maxUploadBytes = 15 * 1024 * 1024;
+    if (stat.size > maxUploadBytes) {
+      throw new CliError(
+        'FILE_TOO_LARGE',
+        `File exceeds the 15 MB upload limit (${stat.size} bytes): ${resolvedPath}`,
+        {
+          file_path: resolvedPath,
+          size_bytes: stat.size,
+          max_bytes: maxUploadBytes,
+        }
+      );
+    }
     const baseUrl = requireBaseUrl();
     const filename = path.basename(resolvedPath);
     const ext = path.extname(filename).toLowerCase();
@@ -558,6 +571,159 @@ export function createWorkstationClient(config) {
     });
   }
 
+  /**
+   * Lists Workstation tasks via `GET /api/v1/writing`.
+   * @param {{ page?: number, limit?: number, kind?: string, startDate?: string, endDate?: string }} [params]
+   */
+  async function listTasks(params = {}) {
+    const baseUrl = requireBaseUrl();
+    const endpoint = config.taskCreateEndpoint;
+    const qs = new URLSearchParams({
+      page: String(params.page ?? 1),
+      limit: String(params.limit ?? 10),
+    });
+    if (params.kind && params.kind.trim()) {
+      qs.set('kind', params.kind.trim());
+    }
+    if (params.startDate && params.startDate.trim()) {
+      qs.set('start_date', params.startDate.trim());
+    }
+    if (params.endDate && params.endDate.trim()) {
+      qs.set('end_date', params.endDate.trim());
+    }
+    const url = `${baseUrl}${endpoint}?${qs.toString()}`;
+
+    return await withAuthRetry(async (token) => {
+      const response = await rawFetch(url, {
+        method: 'GET',
+        headers: buildRequestHeaders(config, token, { Accept: 'application/json' }),
+      });
+      const body = await parseJsonResponse(response, url);
+      const data = body && typeof body === 'object' && 'data' in body ? body.data : body;
+      return {
+        endpoint,
+        url,
+        data,
+        logId: response.headers.get('x-logid') || null,
+      };
+    });
+  }
+
+  /**
+   * Maps Workstation task-specific error codes (501001 / 501002) to dedicated CliError codes.
+   * @param {unknown} error
+   * @param {string} taskId
+   */
+  function mapTaskLookupError(error, taskId) {
+    if (!(error instanceof CliError) || error.code !== 'WORKSTATION_API_ERROR') {
+      throw error;
+    }
+    const apiCode = error.details && typeof error.details === 'object' ? Number(error.details.apiCode) : NaN;
+    const httpStatus = error.details && typeof error.details === 'object' ? Number(error.details.httpStatus) : NaN;
+    const msgLower = error.message.toLowerCase();
+
+    if (apiCode === 501002 || msgLower.includes('task not finished')) {
+      throw new CliError('TASK_NOT_FINISHED', `Task '${taskId}' is not finished yet.`, {
+        task_id: taskId,
+        ...error.details,
+      });
+    }
+    if (apiCode === 501001 || httpStatus === 404 || msgLower.includes('task not found')) {
+      throw new CliError('TASK_NOT_FOUND', `Task '${taskId}' was not found.`, {
+        task_id: taskId,
+        ...error.details,
+      });
+    }
+    throw error;
+  }
+
+  /**
+   * Fetches a completed Workstation task result via `GET /api/v1/writing/{task_id}`.
+   * @param {string} taskId
+   */
+  async function getTaskResult(taskId) {
+    const cleanId = String(taskId || '').trim();
+    if (!cleanId) {
+      throw new CliError('INVALID_ARGS', 'Missing required --task-id option.');
+    }
+    const baseUrl = requireBaseUrl();
+    const endpoint = `${config.taskCreateEndpoint}/${encodeURIComponent(cleanId)}`;
+    const url = `${baseUrl}${endpoint}`;
+
+    try {
+      return await withAuthRetry(async (token) => {
+        const response = await rawFetch(url, {
+          method: 'GET',
+          headers: buildRequestHeaders(config, token, { Accept: 'application/json' }),
+        });
+        const body = await parseJsonResponse(response, url);
+        const data = body && typeof body === 'object' && 'data' in body ? body.data : body;
+        return {
+          endpoint,
+          url,
+          data,
+          logId: response.headers.get('x-logid') || null,
+        };
+      });
+    } catch (error) {
+      mapTaskLookupError(error, cleanId);
+    }
+  }
+
+  /**
+   * Downloads a task's exported Word document via `GET /api/v1/writing/{task_id}/text/export`.
+   * @param {string} taskId
+   * @param {string} outputPath
+   * @param {string} [filename]
+   */
+  async function exportTaskDocx(taskId, outputPath, filename = '') {
+    const cleanId = String(taskId || '').trim();
+    if (!cleanId) {
+      throw new CliError('INVALID_ARGS', 'Missing required --task-id option.');
+    }
+    const resolvedOutput = path.resolve(outputPath);
+    const baseUrl = requireBaseUrl();
+    const qs = new URLSearchParams();
+    const effectiveFilename = (filename || path.basename(resolvedOutput) || 'output.docx').trim();
+    if (effectiveFilename) {
+      qs.set('filename', effectiveFilename);
+    }
+    const endpoint = `${config.taskCreateEndpoint}/${encodeURIComponent(cleanId)}/text/export`;
+    const url = `${baseUrl}${endpoint}${qs.toString() ? `?${qs.toString()}` : ''}`;
+
+    try {
+      return await withAuthRetry(async (token) => {
+        const response = await rawFetch(url, {
+          method: 'GET',
+          headers: buildRequestHeaders(config, token, {
+            Accept:
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document, application/octet-stream, application/json',
+          }),
+        });
+        const contentType = (response.headers.get('content-type') || '').toLowerCase();
+        if (!response.ok || contentType.includes('application/json')) {
+          await parseJsonResponse(response, url);
+          throw new CliError('WORKSTATION_API_ERROR', `Unexpected JSON response from DOCX export endpoint ${url}.`, {
+            url,
+            httpStatus: response.status,
+            logId: response.headers.get('x-logid') || null,
+          });
+        }
+        const bytes = Buffer.from(await response.arrayBuffer());
+        fs.mkdirSync(path.dirname(resolvedOutput), { recursive: true });
+        fs.writeFileSync(resolvedOutput, bytes);
+        return {
+          outputPath: resolvedOutput,
+          bytes: bytes.length,
+          contentType: response.headers.get('content-type') || 'application/octet-stream',
+          logId: response.headers.get('x-logid') || null,
+        };
+      });
+    } catch (error) {
+      mapTaskLookupError(error, cleanId);
+    }
+  }
+
   async function checkHealth() {
     const baseUrl = requireBaseUrl();
     const url = `${baseUrl}/health`;
@@ -581,6 +747,9 @@ export function createWorkstationClient(config) {
     uploadFile,
     runRemotePrecheck,
     createTask,
+    listTasks,
+    getTaskResult,
+    exportTaskDocx,
     checkHealth,
   };
 }

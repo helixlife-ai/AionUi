@@ -113,6 +113,136 @@ describe('generic form evaluation', () => {
     expect(resolveRequiredPrecheckOptions(attachmentReviewSchema, 'Green')).toHaveLength(0);
   });
 
+  it('enforces min_length parsed from placeholder hints (e.g. 10-300个字符) and explicit min_length', () => {
+    const reviewSchema = {
+      task_kind: 'Review',
+      label: { zh_Hans: '综述' },
+      disable: false,
+      form: {
+        body: [
+          {
+            variable: 'query',
+            label: { zh_Hans: '综述主题' },
+            type: 'text-input',
+            required: true,
+            max_length: 300,
+            placeholder: '请输入综述主题，10-300个字符',
+          },
+          {
+            variable: 'optional_note',
+            label: { zh_Hans: '补充说明' },
+            type: 'text-input',
+            required: false,
+            max_length: 5000,
+            placeholder: '描述补充内容，字数10-5000字',
+          },
+        ],
+      },
+    };
+
+    const tooShort = evaluateForm(reviewSchema, { query: '肺癌' });
+    expect(tooShort.valid).toBe(false);
+    expect(tooShort.visibleFields.find((f) => f.variable === 'query')?.min_length).toBe(10);
+    expect(tooShort.errors).toContainEqual(expect.objectContaining({ field: 'query', code: 'MIN_LENGTH_NOT_MET' }));
+
+    const validRequiredOnly = evaluateForm(reviewSchema, { query: '非小细胞肺癌免疫治疗耐药机制研究进展' });
+    expect(validRequiredOnly.valid).toBe(true);
+
+    const shortOptional = evaluateForm(reviewSchema, {
+      query: '非小细胞肺癌免疫治疗耐药机制研究进展',
+      optional_note: '太短了',
+    });
+    expect(shortOptional.valid).toBe(false);
+    expect(shortOptional.errors).toContainEqual(
+      expect.objectContaining({ field: 'optional_note', code: 'MIN_LENGTH_NOT_MET' })
+    );
+  });
+
+  it('enforces main_var_name format (alphanumeric + hyphen) and default max_length 48', () => {
+    const expPlanSchema = {
+      task_kind: 'ExperimentPlan',
+      label: { zh_Hans: '实验方案' },
+      disable: false,
+      form: {
+        body: [
+          {
+            variable: 'main_var_name',
+            label: { zh_Hans: '主变量名称' },
+            type: 'single-input',
+            required: false,
+            placeholder: '主变量名称',
+          },
+        ],
+      },
+    };
+
+    const invalidChars = evaluateForm(expPlanSchema, { main_var_name: 'TP53_基因' });
+    expect(invalidChars.valid).toBe(false);
+    expect(invalidChars.visibleFields[0]?.max_length).toBe(48);
+    expect(invalidChars.visibleFields[0]?.pattern).toBe('^[A-Za-z0-9-]+$');
+    expect(invalidChars.errors).toContainEqual(
+      expect.objectContaining({ field: 'main_var_name', code: 'INVALID_FORMAT' })
+    );
+
+    const validVar = evaluateForm(expPlanSchema, { main_var_name: 'TP53-mut1' });
+    expect(validVar.valid).toBe(true);
+  });
+
+  it('enforces ClinicalProposal conditional required rule on exposure_type1 and exposure_type2', () => {
+    const clinicalSchema = {
+      task_kind: 'ClinicalProposal',
+      label: { zh_Hans: '临床申请书' },
+      disable: false,
+      form: {
+        body: [
+          {
+            variable: 'exposure_range1',
+            label: { zh_Hans: '暴露范围1' },
+            type: 'select',
+            required: true,
+            mutex_with: 'exposure_range2',
+          },
+          { variable: 'exposure_type1', label: { zh_Hans: '暴露类型1' }, type: 'text-input', required: false },
+          {
+            variable: 'exposure_range2',
+            label: { zh_Hans: '暴露范围2' },
+            type: 'select',
+            required: false,
+            mutex_with: 'exposure_range1',
+          },
+          { variable: 'exposure_type2', label: { zh_Hans: '暴露类型2' }, type: 'text-input', required: false },
+        ],
+      },
+    };
+
+    const singleRange = evaluateForm(clinicalSchema, { exposure_range1: 'diet' });
+    expect(singleRange.valid).toBe(true);
+
+    const bothRangesMissingTypes = evaluateForm(clinicalSchema, {
+      exposure_range1: 'diet',
+      exposure_range2: 'exercise',
+    });
+    expect(bothRangesMissingTypes.valid).toBe(false);
+    expect(bothRangesMissingTypes.missingRequired.map((f) => f.variable)).toEqual(['exposure_type1', 'exposure_type2']);
+
+    const bothRangesComplete = evaluateForm(clinicalSchema, {
+      exposure_range1: 'diet',
+      exposure_range2: 'exercise',
+      exposure_type1: '高脂饮食',
+      exposure_type2: '有氧运动',
+    });
+    expect(bothRangesComplete.valid).toBe(true);
+  });
+
+  it('rejects upload items larger than 15 MB', () => {
+    const oversized = evaluateForm(attachmentReviewSchema, {
+      summary: 'Review docs',
+      attachments: [{ id: 'f1', name: 'huge.pdf', extension: '.pdf', size: 16 * 1024 * 1024 }],
+    });
+    expect(oversized.valid).toBe(false);
+    expect(oversized.errors).toContainEqual(expect.objectContaining({ field: 'attachments', code: 'FILE_TOO_LARGE' }));
+  });
+
   it('produces order-independent SHA-256 hashes that change on any input mutation', () => {
     const hashA = computeInputHash('GenericReport', { title: 'Hello', language: 'zh' });
     const hashB = computeInputHash('GenericReport', { language: 'zh', title: 'Hello' });
