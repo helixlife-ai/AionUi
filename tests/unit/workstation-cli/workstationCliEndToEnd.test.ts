@@ -1,10 +1,12 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  DEFAULT_BASE_URL,
   DEFAULT_SOURCE_HEADER_VALUE,
   DEFAULT_USER_AGENT,
 } from '../../../docker/agent-hub/auto-inject/workstation-task/cli/config.mjs';
@@ -31,14 +33,48 @@ function makeTempDir(prefix: string): string {
   return dir;
 }
 
+async function startMockAgentHubIdentityServer(sn: string | null) {
+  const requests: string[] = [];
+  const server = http.createServer((req, res) => {
+    requests.push(req.url || '');
+    if (req.method === 'GET' && (req.url === '/api/identity' || req.url === '/api/identity/')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ success: true, sn, fsRoot: '/agent_hub' }));
+      return;
+    }
+    res.writeHead(404).end();
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()));
+  const address = server.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('Mock Agent Hub identity server failed to bind port');
+  }
+  return {
+    baseUrl: `http://127.0.0.1:${address.port}`,
+    requests,
+    close: () => new Promise<void>((resolve) => server.close(() => resolve())),
+  };
+}
+
 async function runWorkstationCli(args: string[], envOverrides: Record<string, string> = {}) {
   const baseEnv: Record<string, string | undefined> = { ...process.env };
+  delete baseEnv.WORKSTATION_BASE_URL;
+  delete baseEnv.NEXT_PUBLIC_API_PREFIX;
   delete baseEnv.WORKSTATION_TOKEN;
   delete baseEnv.AIONUI_SERIAL_NUMBER;
   delete baseEnv.SERIAL_NUMBER;
+  delete baseEnv.NUI_SERIAL_NUMBER;
+  delete baseEnv.AIONUI_SN;
+  delete baseEnv.AGENT_HUB_URL;
+  delete baseEnv.AIONUI_WEBUI_URL;
+  delete baseEnv.AIONUI_PORT;
   try {
     const { stdout, stderr } = await execFileAsync(process.execPath, [CLI_PATH, ...args], {
-      env: { ...baseEnv, ...envOverrides },
+      env: {
+        ...baseEnv,
+        WORKSTATION_DISABLE_AGENT_HUB_IDENTITY: '1',
+        ...envOverrides,
+      },
     });
     return { exitCode: 0, stdout: JSON.parse(stdout), stderr };
   } catch (error) {
@@ -218,6 +254,92 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     for (const task of server.tasks) {
       expect(String(task.authorization)).toMatch(/^Bearer mock-jwt-SN-AIO-9001-/);
     }
+  });
+
+  it('auto-fetches device SN from Agent Hub /api/identity and logs in via SSO without env SN', async () => {
+    const workstation = await startMockWorkstationServer();
+    cleanups.push(() => workstation.close());
+    const agentHub = await startMockAgentHubIdentityServer('SN-AGENT-HUB-42');
+    cleanups.push(() => agentHub.close());
+    const stateDir = makeTempDir('ws-cli-hub-identity-');
+
+    const env = {
+      WORKSTATION_BASE_URL: workstation.baseUrl,
+      WORKSTATION_STATE_DIR: stateDir,
+      WORKSTATION_DISABLE_AGENT_HUB_IDENTITY: '0',
+      AGENT_HUB_URL: agentHub.baseUrl,
+    };
+
+    // 1. doctor resolves SN from Agent Hub /api/identity without leaking the SN string
+    const doctorRes = await runWorkstationCli(['doctor'], env);
+    expect(doctorRes.exitCode).toBe(0);
+    expect(doctorRes.stdout.data).toMatchObject({
+      base_url: workstation.baseUrl,
+      sn_configured: true,
+      sn_source: 'agent_hub_identity',
+      agent_hub_identity_url: `${agentHub.baseUrl}/api/identity`,
+      auth_mode: 'aio_sso',
+    });
+    expect(JSON.stringify(doctorRes.stdout)).not.toContain('SN-AGENT-HUB-42');
+
+    // 2. auth login exchanges the Agent Hub SN via POST /api/v1/auth/login/sso
+    const loginRes = await runWorkstationCli(['auth', 'login'], env);
+    expect(loginRes.exitCode).toBe(0);
+    expect(loginRes.stdout.data).toMatchObject({
+      authenticated: true,
+      sn_source: 'agent_hub_identity',
+      token_cached: true,
+    });
+
+    // 3. precheck + task create succeed using the SSO token derived from Agent Hub SN
+    const input = JSON.stringify({ title: 'Agent Hub 自动鉴权任务', language: 'zh' });
+    const precheckRes = await runWorkstationCli(
+      ['precheck', '--task-kind', 'GenericReport', '--input-json', input],
+      env
+    );
+    expect(precheckRes.exitCode).toBe(0);
+
+    const taskRes = await runWorkstationCli(
+      [
+        'task',
+        'create',
+        '--task-kind',
+        'GenericReport',
+        '--precheck-id',
+        precheckRes.stdout.data.precheck_id,
+        '--input-json',
+        input,
+      ],
+      env
+    );
+    expect(taskRes.exitCode).toBe(0);
+    expect(String(workstation.tasks[0].authorization)).toMatch(/^Bearer mock-jwt-SN-AGENT-HUB-42-/);
+  });
+
+  it('reports AUTH_REQUIRED cleanly when Agent Hub /api/identity returns null SN and defaults base_url', async () => {
+    const agentHub = await startMockAgentHubIdentityServer(null);
+    cleanups.push(() => agentHub.close());
+    const stateDir = makeTempDir('ws-cli-null-sn-');
+
+    const env = {
+      WORKSTATION_STATE_DIR: stateDir,
+      WORKSTATION_DISABLE_AGENT_HUB_IDENTITY: '0',
+      AGENT_HUB_URL: agentHub.baseUrl,
+      WORKSTATION_IDENTITY_TIMEOUT_MS: '200',
+    };
+
+    const loginRes = await runWorkstationCli(['auth', 'login'], env);
+    expect(loginRes.exitCode).toBe(1);
+    expect(loginRes.stderr.error.code).toBe('AUTH_REQUIRED');
+    expect(agentHub.requests).toContain('/api/identity');
+
+    // doctor still reports the default test base_url even when no WORKSTATION_BASE_URL env is set
+    const doctorRes = await runWorkstationCli(['doctor', '--timeout-ms', '200'], {
+      WORKSTATION_STATE_DIR: stateDir,
+      WORKSTATION_DISABLE_AGENT_HUB_IDENTITY: '1',
+    });
+    expect(doctorRes.exitCode).toBe(0);
+    expect(doctorRes.stdout.data.base_url).toBe(DEFAULT_BASE_URL);
   });
 
   it('requires authentication for protected endpoints and auto-refreshes a stale cached token via SN SSO', async () => {
@@ -414,6 +536,7 @@ describe('Agent Hub skill & CLI packaging', () => {
       `test "$(find auto-inject -mindepth 2 -maxdepth 2 -type f -name SKILL.md | wc -l)" -eq ${autoInjectDirs.length};`
     );
     expect(dockerfile).toContain('/usr/local/bin/workstation-cli');
+    expect(dockerfile).toContain('ENV WORKSTATION_BASE_URL=https://newidea-workstation-dev.jova.bio');
 
     const compose = fs.readFileSync(path.resolve('aio_deploy/docker-compose.yaml'), 'utf8');
     expect(compose).toContain('WORKSTATION_BASE_URL=${WORKSTATION_BASE_URL:-https://newidea-workstation-dev.jova.bio}');

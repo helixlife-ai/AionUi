@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
   CliError,
+  DEFAULT_BASE_URL,
+  normalizeAgentHubUrl,
   normalizeHeaderName,
   resolveConfig,
 } from '../../../docker/agent-hub/auto-inject/workstation-task/cli/config.mjs';
@@ -17,15 +19,18 @@ const conditionalBriefSchema = DEFAULT_MOCK_TASK_TYPES[1];
 const attachmentReviewSchema = DEFAULT_MOCK_TASK_TYPES[2];
 
 describe('CLI config & source header resolution', () => {
-  it('defaults task creation to /api/v1/writing with X-Client-Source header', () => {
-    const cfg = resolveConfig({}, { WORKSTATION_BASE_URL: 'https://newidea-workstation-dev.jova.bio/' });
+  it('defaults base_url to the test environment and task creation to /api/v1/writing with X-Client-Source header', () => {
+    const cfg = resolveConfig({}, {});
+    expect(cfg.baseUrl).toBe(DEFAULT_BASE_URL);
     expect(cfg.baseUrl).toBe('https://newidea-workstation-dev.jova.bio');
     expect(cfg.taskCreateEndpoint).toBe('/api/v1/writing');
     expect(cfg.sourceHeaderName).toBe('X-Client-Source');
     expect(cfg.sourceHeaderValue).toBe('aionui-workstation-cli');
   });
 
-  it('rejects malformed source header names', () => {
+  it('normalizes explicit Agent Hub identity URLs and rejects malformed values', () => {
+    expect(normalizeAgentHubUrl('http://127.0.0.1:25808/api/identity/')).toBe('http://127.0.0.1:25808');
+    expect(() => normalizeAgentHubUrl('ftp://127.0.0.1:25808')).toThrowError(CliError);
     expect(() => normalizeHeaderName('Bad Header!')).toThrowError(CliError);
   });
 });

@@ -201,6 +201,7 @@ ENV AIONUI_PORT=25808
 ENV AIONUI_DATA_DIR=/data
 ENV AIONUI_ALLOW_REMOTE=1
 ENV AIONUI_BUILTIN_SKILLS_PATH=/etc/agent-hub/builtin-skills-hub
+ENV WORKSTATION_BASE_URL=https://newidea-workstation-dev.jova.bio
 VOLUME ["/data"]
 EXPOSE 25808
 

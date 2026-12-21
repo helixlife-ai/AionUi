@@ -150,6 +150,8 @@ function isUnauthorizedError(error) {
  */
 export function createWorkstationClient(config) {
   let cachedToken = config.token;
+  /** @type {{ sn: string, source: 'flag' | 'env' | 'agent_hub_identity' | null, identityUrl: string | null } | null} */
+  let resolvedIdentityCache = null;
 
   function requireBaseUrl() {
     return normalizeBaseUrl(config.baseUrl);
@@ -173,16 +175,74 @@ export function createWorkstationClient(config) {
   }
 
   /**
+   * Resolves the device serial number (SN) from explicit flag, environment variables,
+   * or Agent Hub's local `/api/identity` endpoint.
+   * @param {string} [snOverride]
+   * @returns {Promise<{ sn: string, source: 'flag' | 'env' | 'agent_hub_identity' | null, identityUrl: string | null }>}
+   */
+  async function resolveSerialNumber(snOverride) {
+    const override = (snOverride || '').trim();
+    if (override) {
+      return { sn: override, source: 'flag', identityUrl: null };
+    }
+    if (config.serialNumber) {
+      return {
+        sn: config.serialNumber,
+        source: config.serialNumberSource || 'env',
+        identityUrl: null,
+      };
+    }
+    if (resolvedIdentityCache) {
+      return resolvedIdentityCache;
+    }
+
+    for (const hubBase of config.agentHubUrls || []) {
+      const identityUrl = `${hubBase}/api/identity`;
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), config.identityTimeoutMs || 1500);
+      try {
+        const response = await fetch(identityUrl, {
+          method: 'GET',
+          headers: { Accept: 'application/json' },
+          signal: controller.signal,
+        });
+        if (!response.ok) continue;
+        const payload = await response.json();
+        const sn = payload && typeof payload === 'object' && typeof payload.sn === 'string' ? payload.sn.trim() : '';
+        if (sn) {
+          resolvedIdentityCache = {
+            sn,
+            source: 'agent_hub_identity',
+            identityUrl,
+          };
+          return resolvedIdentityCache;
+        }
+      } catch {
+        // Agent Hub not listening on this candidate port or returned non-JSON; try next candidate.
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    resolvedIdentityCache = { sn: '', source: null, identityUrl: null };
+    return resolvedIdentityCache;
+  }
+
+  /**
    * Logs in via AIO SSO (`POST /api/v1/auth/login/sso?st=base64(sn|ts)`) and caches
    * the resulting Bearer JWT in `stateDir/auth.json`.
    * @param {string} [snOverride]
    */
   async function loginWithSso(snOverride) {
-    const sn = (snOverride || config.serialNumber || '').trim();
+    const resolved = await resolveSerialNumber(snOverride);
+    const sn = resolved.sn;
     if (!sn) {
       throw new CliError(
         'AUTH_REQUIRED',
-        'Missing device serial number (SN). Set AIONUI_SERIAL_NUMBER / SERIAL_NUMBER or pass --sn.'
+        'Could not obtain device serial number (SN) from Agent Hub (/api/identity) or environment (AIONUI_SERIAL_NUMBER / SERIAL_NUMBER).',
+        {
+          probed_agent_hub_urls: (config.agentHubUrls || []).map((u) => `${u}/api/identity`),
+        }
       );
     }
     const baseUrl = requireBaseUrl();
@@ -204,7 +264,11 @@ export function createWorkstationClient(config) {
     }
     cachedToken = token;
     saveAuthToken(config.stateDir, baseUrl, token);
-    return token;
+    return {
+      token,
+      snSource: resolved.source,
+      identityUrl: resolved.identityUrl,
+    };
   }
 
   /**
@@ -220,13 +284,18 @@ export function createWorkstationClient(config) {
       cachedToken = stored;
       return cachedToken;
     }
-    if (config.serialNumber) {
-      return await loginWithSso(config.serialNumber);
+    const resolved = await resolveSerialNumber();
+    if (resolved.sn) {
+      const result = await loginWithSso(resolved.sn);
+      return result.token;
     }
     if (required) {
       throw new CliError(
         'AUTH_REQUIRED',
-        'Authentication required. Run `workstation-cli auth login` with AIONUI_SERIAL_NUMBER / SERIAL_NUMBER, or provide WORKSTATION_TOKEN.'
+        'Authentication required. Device SN was not available from Agent Hub (/api/identity) or AIONUI_SERIAL_NUMBER / SERIAL_NUMBER.',
+        {
+          probed_agent_hub_urls: (config.agentHubUrls || []).map((u) => `${u}/api/identity`),
+        }
       );
     }
     return '';
@@ -244,14 +313,18 @@ export function createWorkstationClient(config) {
     try {
       return await operation(token);
     } catch (error) {
-      if (!isUnauthorizedError(error) || !config.serialNumber || config.token) {
+      if (!isUnauthorizedError(error) || config.token) {
+        throw error;
+      }
+      const resolved = await resolveSerialNumber();
+      if (!resolved.sn) {
         throw error;
       }
       const baseUrl = requireBaseUrl();
       cachedToken = '';
       clearAuthToken(config.stateDir, baseUrl);
-      const refreshed = await loginWithSso(config.serialNumber);
-      return await operation(refreshed);
+      const refreshed = await loginWithSso(resolved.sn);
+      return await operation(refreshed.token);
     }
   }
 
@@ -501,6 +574,7 @@ export function createWorkstationClient(config) {
   }
 
   return {
+    resolveSerialNumber,
     loginWithSso,
     listTaskTypes,
     queryCascadingOptions,

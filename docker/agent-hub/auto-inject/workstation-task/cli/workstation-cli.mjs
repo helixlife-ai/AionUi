@@ -25,18 +25,19 @@ Usage:
   workstation-cli task create --task-kind KIND --precheck-id ID (--input-json JSON | --input-file PATH | --input-stdin) [--precheck-options-json JSON]
 
 Global options:
-  --base-url URL          Workstation API base URL (env: WORKSTATION_BASE_URL)
+  --base-url URL          Workstation API base URL (default: https://newidea-workstation-dev.jova.bio; env: WORKSTATION_BASE_URL)
+  --agent-hub-url URL     Agent Hub WebUI URL for /api/identity SN lookup (env: AGENT_HUB_URL / AIONUI_WEBUI_URL)
   --source-header NAME    CLI source header name (default: X-Client-Source; env: WORKSTATION_SOURCE_HEADER)
   --source VALUE          CLI source header value (default: aionui-workstation-cli; env: WORKSTATION_CLIENT_SOURCE)
   --token TOKEN           Bearer token (env: WORKSTATION_TOKEN)
-  --sn SERIAL             AIO serial number for SSO login (env: AIONUI_SERIAL_NUMBER / SERIAL_NUMBER)
+  --sn SERIAL             AIO serial number override (auto-resolved from AIONUI_SERIAL_NUMBER or Agent Hub /api/identity)
   --state-dir DIR         Auth & precheck state directory (env: WORKSTATION_STATE_DIR)
   --timeout-ms MS         HTTP request timeout in ms (default: 30000)
   --help                  Show this help
   --version               Show version
 
 Workflow invariants:
-  - Authenticate with AIO SN via POST /api/v1/auth/login/sso to obtain a Bearer token.
+  - Resolve AIO SN automatically from Agent Hub (env or GET /api/identity) and exchange for Bearer token via POST /api/v1/auth/login/sso.
   - Every request includes the CLI source header (default X-Client-Source: aionui-workstation-cli).
   - Task creation (POST /api/v1/writing) requires a passing precheck whose input hash matches the exact submitted input.
   - Any input change after precheck invalidates the receipt and requires re-running precheck.
@@ -220,6 +221,7 @@ export async function runCli(argv, env = process.env) {
         };
       }
     }
+    const resolvedSn = await client.resolveSerialNumber();
     const hasCachedToken = Boolean(config.baseUrl && loadAuthToken(config.stateDir, config.baseUrl));
     return {
       exitCode: 0,
@@ -228,7 +230,7 @@ export async function runCli(argv, env = process.env) {
         command: 'doctor',
         data: {
           version: CLI_VERSION,
-          base_url: config.baseUrl || null,
+          base_url: config.baseUrl,
           task_create_endpoint: config.taskCreateEndpoint,
           source_header: {
             name: config.sourceHeaderName,
@@ -239,10 +241,12 @@ export async function runCli(argv, env = process.env) {
             ? 'bearer_token'
             : hasCachedToken
               ? 'cached_sso_token'
-              : config.serialNumber
+              : resolvedSn.sn
                 ? 'aio_sso'
                 : 'none',
-          sn_configured: Boolean(config.serialNumber),
+          sn_configured: Boolean(resolvedSn.sn),
+          sn_source: resolvedSn.source,
+          agent_hub_identity_url: resolvedSn.identityUrl,
           token_cached: hasCachedToken,
           state_dir: config.stateDir,
           health,
@@ -256,7 +260,7 @@ export async function runCli(argv, env = process.env) {
   }
 
   if (group === 'auth' && sub === 'login') {
-    await client.loginWithSso();
+    const loginResult = await client.loginWithSso();
     return {
       exitCode: 0,
       output: {
@@ -265,6 +269,8 @@ export async function runCli(argv, env = process.env) {
         data: {
           authenticated: true,
           auth_mode: 'aio_sso',
+          sn_source: loginResult.snSource,
+          agent_hub_identity_url: loginResult.identityUrl,
           base_url: config.baseUrl,
           token_cached: true,
           source_header: {
