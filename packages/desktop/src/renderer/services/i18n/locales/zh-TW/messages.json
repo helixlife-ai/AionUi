@@ -99,5 +99,31 @@
   "requestDetails": "請求內容：",
   "delivery": {
     "pending": "未讀"
+  },
+  "workstation": {
+    "title": "Workstation 任務",
+    "statusCreating": "正在建立草稿...",
+    "statusChecking": "正在查詢狀態...",
+    "statusCreated": "草稿已建立",
+    "statusRunning": "執行中",
+    "statusCompleted": "已完成",
+    "statusFailed": "失敗",
+    "draftId": "任務 ID",
+    "attachments": "附件",
+    "deliverables": "交付檔案",
+    "preview": "預覽",
+    "openPreviewPanel": "在預覽面板檢視",
+    "showPreview": "展開預覽",
+    "hidePreview": "收合預覽",
+    "download": "下載",
+    "downloadSuccess": "檔案已下載",
+    "downloadFailed": "下載檔案失敗",
+    "previewUnavailable": "此格式暫不支援內嵌預覽，請下載檢視",
+    "fileNotDownloaded": "檔案尚未下載至本機",
+    "errorDetails": "錯誤詳情",
+    "errorCode": "錯誤碼",
+    "logId": "日誌 ID",
+    "loadingFullOutput": "正在載入完整資訊...",
+    "defaultError": "Workstation 請求失敗"
   }
 }

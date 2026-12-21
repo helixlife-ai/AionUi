@@ -99,5 +99,31 @@
   "requestDetails": "Detalles de la solicitud:",
   "delivery": {
     "pending": "No leído"
+  },
+  "workstation": {
+    "title": "Tarea de Workstation",
+    "statusCreating": "Creando borrador...",
+    "statusChecking": "Consultando estado...",
+    "statusCreated": "Borrador creado",
+    "statusRunning": "En progreso",
+    "statusCompleted": "Completado",
+    "statusFailed": "Error",
+    "draftId": "ID de tarea",
+    "attachments": "Adjuntos",
+    "deliverables": "Entregables",
+    "preview": "Vista previa",
+    "openPreviewPanel": "Abrir en vista previa",
+    "showPreview": "Mostrar vista previa",
+    "hidePreview": "Ocultar vista previa",
+    "download": "Descargar",
+    "downloadSuccess": "Archivo descargado",
+    "downloadFailed": "Error al descargar el archivo",
+    "previewUnavailable": "Vista previa integrada no disponible para este formato; descárgalo para verlo",
+    "fileNotDownloaded": "Archivo no descargado localmente",
+    "errorDetails": "Detalles del error",
+    "errorCode": "Código",
+    "logId": "ID de registro",
+    "loadingFullOutput": "Cargando detalles completos...",
+    "defaultError": "Error en la solicitud a Workstation"
   }
 }

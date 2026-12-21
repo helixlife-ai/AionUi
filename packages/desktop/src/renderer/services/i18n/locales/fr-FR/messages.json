@@ -99,5 +99,31 @@
   "requestDetails": "Détails de la demande :",
   "delivery": {
     "pending": "Non lu"
+  },
+  "workstation": {
+    "title": "Tâche Workstation",
+    "statusCreating": "Création du brouillon...",
+    "statusChecking": "Vérification du statut...",
+    "statusCreated": "Brouillon créé",
+    "statusRunning": "En cours",
+    "statusCompleted": "Terminé",
+    "statusFailed": "Échec",
+    "draftId": "ID de tâche",
+    "attachments": "Pièces jointes",
+    "deliverables": "Livrables",
+    "preview": "Aperçu",
+    "openPreviewPanel": "Ouvrir dans l'aperçu",
+    "showPreview": "Afficher l'aperçu",
+    "hidePreview": "Masquer l'aperçu",
+    "download": "Télécharger",
+    "downloadSuccess": "Fichier téléchargé",
+    "downloadFailed": "Échec du téléchargement du fichier",
+    "previewUnavailable": "Aperçu intégré indisponible pour ce format ; téléchargez pour consulter",
+    "fileNotDownloaded": "Fichier non téléchargé localement",
+    "errorDetails": "Détails de l'erreur",
+    "errorCode": "Code",
+    "logId": "ID du journal",
+    "loadingFullOutput": "Chargement des détails complets...",
+    "defaultError": "La requête Workstation a échoué"
   }
 }

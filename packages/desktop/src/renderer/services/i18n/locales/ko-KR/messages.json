@@ -99,5 +99,31 @@
   "requestDetails": "요청 내용:",
   "delivery": {
     "pending": "읽지 않음"
+  },
+  "workstation": {
+    "title": "Workstation 작업",
+    "statusCreating": "초안 생성 중...",
+    "statusChecking": "상태 확인 중...",
+    "statusCreated": "초안 생성됨",
+    "statusRunning": "진행 중",
+    "statusCompleted": "완료됨",
+    "statusFailed": "실패",
+    "draftId": "작업 ID",
+    "attachments": "첨부 파일",
+    "deliverables": "결과 파일",
+    "preview": "미리보기",
+    "openPreviewPanel": "미리보기 패널에서 열기",
+    "showPreview": "미리보기 펼치기",
+    "hidePreview": "미리보기 접기",
+    "download": "다운로드",
+    "downloadSuccess": "파일을 다운로드했습니다",
+    "downloadFailed": "파일 다운로드에 실패했습니다",
+    "previewUnavailable": "이 형식은 인라인 미리보기를 지원하지 않습니다. 다운로드하여 확인하세요",
+    "fileNotDownloaded": "파일이 로컬에 다운로드되지 않았습니다",
+    "errorDetails": "오류 세부 정보",
+    "errorCode": "코드",
+    "logId": "로그 ID",
+    "loadingFullOutput": "전체 정보 불러오는 중...",
+    "defaultError": "Workstation 요청에 실패했습니다"
   }
 }

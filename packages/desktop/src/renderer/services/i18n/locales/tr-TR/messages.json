@@ -99,5 +99,31 @@
   "requestDetails": "İstek ayrıntıları:",
   "delivery": {
     "pending": "Okunmadı"
+  },
+  "workstation": {
+    "title": "Workstation Görevi",
+    "statusCreating": "Taslak oluşturuluyor...",
+    "statusChecking": "Durum kontrol ediliyor...",
+    "statusCreated": "Taslak oluşturuldu",
+    "statusRunning": "Devam ediyor",
+    "statusCompleted": "Tamamlandı",
+    "statusFailed": "Başarısız",
+    "draftId": "Görev Kimliği",
+    "attachments": "Ekler",
+    "deliverables": "Çıktı Dosyaları",
+    "preview": "Önizle",
+    "openPreviewPanel": "Önizleme panelinde aç",
+    "showPreview": "Önizlemeyi göster",
+    "hidePreview": "Önizlemeyi gizle",
+    "download": "İndir",
+    "downloadSuccess": "Dosya indirildi",
+    "downloadFailed": "Dosya indirilemedi",
+    "previewUnavailable": "Bu biçim için satır içi önizleme kullanılamıyor; görüntülemek için indirin",
+    "fileNotDownloaded": "Dosya yerel olarak indirilmedi",
+    "errorDetails": "Hata ayrıntıları",
+    "errorCode": "Kod",
+    "logId": "Günlük Kimliği",
+    "loadingFullOutput": "Tüm ayrıntılar yükleniyor...",
+    "defaultError": "Workstation isteği başarısız oldu"
   }
 }

@@ -99,5 +99,31 @@
   "requestDetails": "请求内容：",
   "delivery": {
     "pending": "未读"
+  },
+  "workstation": {
+    "title": "Workstation 任务",
+    "statusCreating": "正在创建草稿...",
+    "statusChecking": "正在查询状态...",
+    "statusCreated": "草稿已创建",
+    "statusRunning": "执行中",
+    "statusCompleted": "已完成",
+    "statusFailed": "失败",
+    "draftId": "任务 ID",
+    "attachments": "附件",
+    "deliverables": "交付文件",
+    "preview": "预览",
+    "openPreviewPanel": "在预览面板查看",
+    "showPreview": "展开预览",
+    "hidePreview": "收起预览",
+    "download": "下载",
+    "downloadSuccess": "文件已下载",
+    "downloadFailed": "下载文件失败",
+    "previewUnavailable": "该格式暂不支持内联预览，请下载查看",
+    "fileNotDownloaded": "文件尚未下载到本地",
+    "errorDetails": "错误详情",
+    "errorCode": "错误码",
+    "logId": "日志 ID",
+    "loadingFullOutput": "正在加载完整信息...",
+    "defaultError": "Workstation 请求失败"
   }
 }

@@ -20,6 +20,7 @@ import MessageQuestion from './MessageQuestion';
 import MessagePermission from './components/MessagePermission';
 import MessageAcpTerminalOutput from '@renderer/pages/conversation/Messages/acp/MessageAcpTerminalOutput';
 import MessageAcpToolCall from '@renderer/pages/conversation/Messages/acp/MessageAcpToolCall';
+import { isWorkstationTaskToolCall } from '@renderer/pages/conversation/Messages/acp/WorkstationTaskCard/parser';
 import classNames from 'classnames';
 import React, { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -430,7 +431,7 @@ const MessageList: React.FC<{ className?: string; emptySlot?: React.ReactNode }>
         continue;
       }
       if (message.type === 'acp_tool_call') {
-        if (hasRenderableAcpDiff(message)) {
+        if (hasRenderableAcpDiff(message) || isWorkstationTaskToolCall(message)) {
           pushStandaloneMessage(message);
           continue;
         }

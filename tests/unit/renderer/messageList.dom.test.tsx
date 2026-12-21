@@ -534,6 +534,34 @@ describe('MessageList', () => {
     expect(screen.queryByTestId('acp-tool-call')).not.toBeInTheDocument();
   });
 
+  it('promotes workstation-cli ACP calls out of View Steps into standalone cards', () => {
+    const message = createAcpToolCall({
+      id: 'acp-workstation-1',
+      content: [
+        {
+          type: 'content',
+          content: {
+            type: 'text',
+            text: JSON.stringify({
+              __aion_workstation_task__: 1,
+              action: 'create_draft',
+              status: 'created',
+              draft_id: 'draft_1',
+              title: 'Draft Task',
+            }),
+          },
+        },
+      ],
+    });
+
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[message]}>{children}</Wrapper>,
+    });
+
+    expect(screen.getByTestId('acp-tool-call')).toHaveAttribute('data-message-id', 'acp-workstation-1');
+    expect(screen.queryByTestId('tool-summary')).not.toBeInTheDocument();
+  });
+
   it('keeps malformed ACP diffs in View Steps instead of showing misleading stats', () => {
     const message = createAcpToolCall({
       content: [

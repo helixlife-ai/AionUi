@@ -99,5 +99,31 @@
   "requestDetails": "جزئیات درخواست:",
   "delivery": {
     "pending": "خوانده‌نشده"
+  },
+  "workstation": {
+    "title": "وظیفه Workstation",
+    "statusCreating": "در حال ایجاد پیش‌نویس...",
+    "statusChecking": "در حال بررسی وضعیت...",
+    "statusCreated": "پیش‌نویس ایجاد شد",
+    "statusRunning": "در حال انجام",
+    "statusCompleted": "تکمیل شد",
+    "statusFailed": "ناموفق",
+    "draftId": "شناسه وظیفه",
+    "attachments": "پیوست‌ها",
+    "deliverables": "فایل‌های خروجی",
+    "preview": "پیش‌نمایش",
+    "openPreviewPanel": "باز کردن در پنل پیش‌نمایش",
+    "showPreview": "نمایش پیش‌نمایش",
+    "hidePreview": "پنهان کردن پیش‌نمایش",
+    "download": "دانلود",
+    "downloadSuccess": "فایل دانلود شد",
+    "downloadFailed": "دانلود فایل ناموفق بود",
+    "previewUnavailable": "پیش‌نمایش داخلی برای این قالب در دسترس نیست؛ برای مشاهده دانلود کنید",
+    "fileNotDownloaded": "فایل هنوز به صورت محلی دانلود نشده است",
+    "errorDetails": "جزئیات خطا",
+    "errorCode": "کد",
+    "logId": "شناسه گزارش",
+    "loadingFullOutput": "در حال بارگذاری جزئیات کامل...",
+    "defaultError": "درخواست Workstation ناموفق بود"
   }
 }

@@ -105,5 +105,31 @@
   "requestDetails": "Деталі запиту:",
   "delivery": {
     "pending": "Непрочитано"
+  },
+  "workstation": {
+    "title": "Завдання Workstation",
+    "statusCreating": "Створення чернетки...",
+    "statusChecking": "Перевірка статусу...",
+    "statusCreated": "Чернетку створено",
+    "statusRunning": "Виконується",
+    "statusCompleted": "Завершено",
+    "statusFailed": "Помилка",
+    "draftId": "ID завдання",
+    "attachments": "Вкладення",
+    "deliverables": "Файли результату",
+    "preview": "Перегляд",
+    "openPreviewPanel": "Відкрити на панелі перегляду",
+    "showPreview": "Показати перегляд",
+    "hidePreview": "Сховати перегляд",
+    "download": "Завантажити",
+    "downloadSuccess": "Файл завантажено",
+    "downloadFailed": "Не вдалося завантажити файл",
+    "previewUnavailable": "Вбудований перегляд недоступний для цього формату; завантажте файл",
+    "fileNotDownloaded": "Файл ще не завантажено локально",
+    "errorDetails": "Деталі помилки",
+    "errorCode": "Код",
+    "logId": "ID журналу",
+    "loadingFullOutput": "Завантаження повних даних...",
+    "defaultError": "Запит до Workstation завершився помилкою"
   }
 }

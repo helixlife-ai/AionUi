@@ -18,6 +18,8 @@ import React, { useCallback, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import MarkdownView from '@renderer/components/Markdown';
 import ToolOutput from './StreamingText/ToolOutput';
+import WorkstationTaskCard from './WorkstationTaskCard';
+import { isWorkstationTaskToolCall } from './WorkstationTaskCard/parser';
 
 const StatusTag: React.FC<{ status: string }> = ({ status }) => {
   const getTagProps = () => {
@@ -130,6 +132,10 @@ const MessageAcpToolCall: React.FC<{ message: IMessageAcpToolCall }> = ({ messag
     },
     [messageApi, t]
   );
+
+  if (isWorkstationTaskToolCall(message)) {
+    return <WorkstationTaskCard message={message} />;
+  }
 
   if (hasOnlyDiffs) {
     return (

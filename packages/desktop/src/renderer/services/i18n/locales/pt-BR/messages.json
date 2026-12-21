@@ -99,5 +99,31 @@
   "requestDetails": "Detalhes da solicitação:",
   "delivery": {
     "pending": "Não lido"
+  },
+  "workstation": {
+    "title": "Tarefa do Workstation",
+    "statusCreating": "Criando rascunho...",
+    "statusChecking": "Verificando status...",
+    "statusCreated": "Rascunho criado",
+    "statusRunning": "Em andamento",
+    "statusCompleted": "Concluído",
+    "statusFailed": "Falhou",
+    "draftId": "ID da tarefa",
+    "attachments": "Anexos",
+    "deliverables": "Entregáveis",
+    "preview": "Visualizar",
+    "openPreviewPanel": "Abrir na pré-visualização",
+    "showPreview": "Mostrar prévia",
+    "hidePreview": "Ocultar prévia",
+    "download": "Baixar",
+    "downloadSuccess": "Arquivo baixado",
+    "downloadFailed": "Falha ao baixar arquivo",
+    "previewUnavailable": "Pré-visualização indisponível para este formato; baixe para visualizar",
+    "fileNotDownloaded": "Arquivo não baixado localmente",
+    "errorDetails": "Detalhes do erro",
+    "errorCode": "Código",
+    "logId": "ID do log",
+    "loadingFullOutput": "Carregando detalhes completos...",
+    "defaultError": "Falha na solicitação ao Workstation"
   }
 }

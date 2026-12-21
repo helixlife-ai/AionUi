@@ -103,5 +103,31 @@
   "requestDetails": "Детали запроса:",
   "delivery": {
     "pending": "Непрочитано"
+  },
+  "workstation": {
+    "title": "Задача Workstation",
+    "statusCreating": "Создание черновика...",
+    "statusChecking": "Проверка статуса...",
+    "statusCreated": "Черновик создан",
+    "statusRunning": "Выполняется",
+    "statusCompleted": "Завершено",
+    "statusFailed": "Ошибка",
+    "draftId": "ID задачи",
+    "attachments": "Вложения",
+    "deliverables": "Файлы результата",
+    "preview": "Просмотр",
+    "openPreviewPanel": "Открыть в панели просмотра",
+    "showPreview": "Показать просмотр",
+    "hidePreview": "Скрыть просмотр",
+    "download": "Скачать",
+    "downloadSuccess": "Файл скачан",
+    "downloadFailed": "Не удалось скачать файл",
+    "previewUnavailable": "Встроенный просмотр недоступен для этого формата; скачайте файл",
+    "fileNotDownloaded": "Файл ещё не загружен локально",
+    "errorDetails": "Детали ошибки",
+    "errorCode": "Код",
+    "logId": "ID журнала",
+    "loadingFullOutput": "Загрузка полных сведений...",
+    "defaultError": "Запрос к Workstation завершился ошибкой"
   }
 }

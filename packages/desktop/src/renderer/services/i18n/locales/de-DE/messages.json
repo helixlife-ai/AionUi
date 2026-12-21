@@ -99,5 +99,31 @@
   "requestDetails": "Anfragedetails:",
   "delivery": {
     "pending": "Ungelesen"
+  },
+  "workstation": {
+    "title": "Workstation-Aufgabe",
+    "statusCreating": "Entwurf wird erstellt...",
+    "statusChecking": "Status wird geprüft...",
+    "statusCreated": "Entwurf erstellt",
+    "statusRunning": "In Bearbeitung",
+    "statusCompleted": "Abgeschlossen",
+    "statusFailed": "Fehlgeschlagen",
+    "draftId": "Aufgaben-ID",
+    "attachments": "Anhänge",
+    "deliverables": "Ergebnisdateien",
+    "preview": "Vorschau",
+    "openPreviewPanel": "In Vorschau öffnen",
+    "showPreview": "Vorschau anzeigen",
+    "hidePreview": "Vorschau ausblenden",
+    "download": "Herunterladen",
+    "downloadSuccess": "Datei heruntergeladen",
+    "downloadFailed": "Datei konnte nicht heruntergeladen werden",
+    "previewUnavailable": "Inline-Vorschau für dieses Format nicht verfügbar; zum Ansehen herunterladen",
+    "fileNotDownloaded": "Datei noch nicht lokal heruntergeladen",
+    "errorDetails": "Fehlerdetails",
+    "errorCode": "Code",
+    "logId": "Protokoll-ID",
+    "loadingFullOutput": "Vollständige Details werden geladen...",
+    "defaultError": "Workstation-Anfrage fehlgeschlagen"
   }
 }

@@ -99,5 +99,31 @@
   "requestDetails": "Request details:",
   "delivery": {
     "pending": "Unread"
+  },
+  "workstation": {
+    "title": "Workstation Task",
+    "statusCreating": "Creating draft...",
+    "statusChecking": "Checking status...",
+    "statusCreated": "Draft created",
+    "statusRunning": "In progress",
+    "statusCompleted": "Completed",
+    "statusFailed": "Failed",
+    "draftId": "Task ID",
+    "attachments": "Attachments",
+    "deliverables": "Deliverables",
+    "preview": "Preview",
+    "openPreviewPanel": "Open in preview",
+    "showPreview": "Show preview",
+    "hidePreview": "Hide preview",
+    "download": "Download",
+    "downloadSuccess": "File downloaded",
+    "downloadFailed": "Failed to download file",
+    "previewUnavailable": "Inline preview is unavailable for this format; download to view",
+    "fileNotDownloaded": "File not downloaded locally",
+    "errorDetails": "Error details",
+    "errorCode": "Code",
+    "logId": "Log ID",
+    "loadingFullOutput": "Loading full details...",
+    "defaultError": "Workstation request failed"
   }
 }
