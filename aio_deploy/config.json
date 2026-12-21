@@ -1,5 +1,5 @@
 {
-  "version": "v0.2.26",
+  "version": "v0.2.27",
   "name": "AgentHub",
   "display_name": "Studio",
   "icon_url": "https://aio-resources.newidea.pro/data/AgentHub/icon.svg",
@@ -7,7 +7,7 @@
   "suffix": ":25808/#/guid",
   "main_app": true,
   "order": 0,
-  "desc": "飞书、微信机器人支持收发文件与图片，可将生成结果直接发回会话\n修复纯文件消息显示多余空白气泡\n同步上游原版：实时消息按时间顺序展示，不再错乱\n文件名列过长时，悬停可查看完整名称\n中文输入法选词时回车不再误发送消息",
+  "desc": "飞书、微信机器人支持收发文件与图片，可将生成结果直接发回会话\n修复纯文件消息显示多余空白气泡\n同步上游原版：实时消息按时间顺序展示，不再错乱\n文件名列过长时，悬停可查看完整名称\n新增工作站CLI，支持Agent创建和查看工作站任务。",
   "startup": true,
   "force_update": true,
   "device_limit": [
