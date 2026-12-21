@@ -5,6 +5,7 @@
  * Layout produced at {dataDir}/builtin-skills-hub/:
  *   auto-inject/   -> /etc/agent-hub/auto-inject/   (baked into the image;
  *                 system skills matched to the current AionCore release)
+ *   channel-file-send/ -> /etc/agent-hub/channel-file-send/ (opt-in channel skill)
  *   <skill>/       -> /opt/openclaw-ws/helixlife-skills/<skill>/  (device-owned dirs,
  *                 reused from the OpenClaw app's skill bundle, read-only mount)
  *
@@ -25,6 +26,7 @@
  *   AIONUI_DATA_DIR        data dir (default /data)
  *   HELIXLIFE_SKILLS_SRC   source skills dir (default /opt/openclaw-ws/helixlife-skills)
  *   AUTO_INJECT_SRC        auto-inject dir baked in image (default /etc/agent-hub/auto-inject)
+ *   CHANNEL_FILE_SEND_SRC  channel skill baked in image (default /etc/agent-hub/channel-file-send)
  */
 const fs = require('fs');
 const path = require('path');
@@ -32,6 +34,7 @@ const path = require('path');
 const dataDir = process.env.AIONUI_DATA_DIR || '/data';
 const srcDir = path.resolve(process.env.HELIXLIFE_SKILLS_SRC || '/opt/openclaw-ws/helixlife-skills');
 const autoInjectSrc = process.env.AUTO_INJECT_SRC || '/etc/agent-hub/auto-inject';
+const channelFileSendSrc = process.env.CHANNEL_FILE_SEND_SRC || '/etc/agent-hub/channel-file-send';
 const hubDir = path.join(dataDir, 'builtin-skills-hub');
 
 function ensureLink(name, target) {
@@ -59,6 +62,12 @@ function main() {
     if (ensureLink('auto-inject', autoInjectSrc)) linked += 1;
   } else {
     console.log(`[agent-hub] warn: auto-inject source missing: ${autoInjectSrc}`);
+  }
+
+  if (fs.existsSync(channelFileSendSrc)) {
+    if (ensureLink('channel-file-send', channelFileSendSrc)) linked += 1;
+  } else {
+    console.log(`[agent-hub] warn: channel file-send skill missing: ${channelFileSendSrc}`);
   }
 
   // An unavailable mount is not evidence that previously linked skills were removed.

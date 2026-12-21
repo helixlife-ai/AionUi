@@ -1,6 +1,6 @@
-# Agent Hub v0.2.25-toB — upstream 2.2.2 integration
+# Agent Hub v0.2.27-toB — upstream 2.2.2 integration
 
-This deployment pairs AionUi **2.2.2** with AionCore **v0.2.2**. The image tag in
+This deployment pairs AionUi **2.2.2** with AionCore **v0.2.3**. The image tag in
 `docker-compose.yaml` and the appliance version in `config.json` must advance
 together; updating only the frontend package leaves devices running the old image.
 The image must be built and published before distributing this compose file.
@@ -9,13 +9,19 @@ The image must be built and published before distributing this compose file.
 
 | Component          | Pinned version                | Basis                                      |
 | ------------------ | ----------------------------- | ------------------------------------------ |
-| AionCore           | v0.2.2                        | `package.json`                             |
+| AionCore           | v0.2.3                        | `package.json`                             |
 | Claude Code        | 2.1.287                       | Official `stable` channel, 2026-10-10      |
 | Codex              | 0.162.1                       | Official non-prerelease, 2026-10-10        |
 | Node               | 22.23.1, Debian trixie, ARM64 | Existing appliance SIGILL regression guard |
 | Bun (builder only) | 1.3.14                        | Matches the locally validated toolchain    |
 
-The upstream baseline is defined in [AionCore v0.2.2 cli_version.rs](https://github.com/iOfficeAI/AionCore/blob/v0.2.2/crates/aionui-session/src/backend/cli_version.rs).
+AionCore v0.2.3 is the fork release `helixlife-ai/AionCore`, built from upstream
+v0.2.2 plus the channel media transfer work. The image build fetches it from
+that fork, which is the default source repository; pass
+`--build-arg AIONUI_BACKEND_REPO=iOfficeAI/AionCore` to build against upstream
+instead. `GH_TOKEN` is optional here because the fork is public — it only
+raises the GitHub API rate limit during the download. The upstream baseline
+is defined in [AionCore v0.2.2 cli_version.rs](https://github.com/iOfficeAI/AionCore/blob/v0.2.2/crates/aionui-session/src/backend/cli_version.rs).
 The upstream verified baseline remains Claude 2.1.236 and Codex 0.151.0.
 The image pins the official stable releases above instead; this does not change
 AionCore's verified baseline. Studio hides only non-error `CLI_VERSION_NEWER`
@@ -32,17 +38,26 @@ later mode switch without forcing the current session into full-auto mode.
 
 The six `auto-inject` skills are vendored from the same Core release. They include
 `conversation-create` and `session-message`, which the previous four-skill image
-would omit. The toC curated 92-skill corpus is excluded. Device-owned OpenClaw skills are
-linked read-only as in the pre-skills92 release; see [toB device skills](../skills/README.md).
-This deployment targets only HLX-AIO-1AE and HLX-AIO-1BE.
+would omit. The toB image excludes the curated 92-skill corpus and adds one
+fork-owned opt-in skill, `channel-file-send`, at the skills hub root. It teaches
+the agent to emit the `AIONUI_CHANNEL_SEND` block so a channel reply can carry a
+local file; the channel layer enables it per conversation, so it must not live
+under `auto-inject/`.
+
+This toB deployment excludes the curated 92-skill archive and keeps the
+read-only OpenClaw skill source mounted at `/opt/openclaw-ws`; the startup
+assembler links those device-owned skills into `/data/builtin-skills-hub`.
+It targets only HLX-AIO-1AE and HLX-AIO-1BE.
+
+`officecli` is installed into `/usr/local/bin` at build time because the runtime
+auto-install is not reliable on the appliance.
 
 ## Stable CLI validation on 2026-10-10
 
 Claude 2.1.287 is the official npm `stable` channel; Codex 0.162.1 is the
 latest non-prerelease. Exact versions are pinned to keep image rebuilds reproducible.
-AionCore remains v0.2.2; its binary is unchanged. The v0.2.25 deployment-owned
-Codex stdio adapter persists unused threads and restores visible saved context
-only when a native resume reports a missing rollout; healthy resumes pass through.
+AionCore remains v0.2.3 from `helixlife-ai/AionCore`; no protocol-response
+injection is used.
 
 The local ARM64 image `agent-hub:stable-cli-validation` passed the deployment
 smoke against the simulated gateway: both CLIs advertise all five configured
@@ -80,6 +95,7 @@ native sessions now resume after idle and container replacement.
 
 ```sh
 docker buildx build --platform linux/arm64 --load --progress plain \
+  --build-arg GH_TOKEN="$GH_TOKEN" \
   -t agent-hub:upstream-2.2.2-verified .
 node docker/agent-hub/smoke/run.mjs agent-hub:upstream-2.2.2-verified
 ```
@@ -161,57 +177,3 @@ The deployment pins Claude **2.1.236** and Codex **0.151.0**, matching AionCore
 These checks do not establish all-model coverage or resolve the two TAPD UI
 experience defects. Real-appliance regression and its seccomp profile delivery
 remain release prerequisites. Test SN values and local credentials are not stored here.
-
-## toB v0.2.23-toB validation
-
-This branch targets only `HLX-AIO-1AE` and `HLX-AIO-1BE`. Both deployment files
-use `v0.2.23-toB`; the toC archive and its Docker build stage are removed.
-The release notes retain the four user-facing feature summaries from v0.2.23.
-
-Local ARM64 build used cached `node:22-trixie` and `node:22-trixie-slim` after
-Docker Hub authentication timed out. Both binaries report Node `v22.23.1`:
-
-- Builder image ID: `sha256:79a67fc841705056e14c6d0500a06e7de9c94ce5c01f8ba8697fd5792301374b`
-- Runtime image ID: `sha256:4228fca437e45714a3ebd1d4ecd1dcc583cf79f5a940aa025e286b472d93b67c`
-
-The production Dockerfile retains its pinned digest defaults. The image is
-available locally as `agent-hub:v0.2.23-toB` and
-`helix-aio.tencentcloudcr.com/application/agent-hub:v0.2.23-toB`; it has not been
-published. Reproduce the protocol smoke with:
-
-```sh
-node docker/agent-hub/smoke/run.mjs agent-hub:v0.2.23-toB
-```
-
-The smoke mounts a read-only OpenClaw fixture and verifies backend discovery,
-absence of the toC corpus, six system skills, native CLI versions, sandbox
-execution, streaming and conversation continuation after container replacement
-against a simulated gateway. Unit tests also cover
-missing-source preservation, owned-link pruning and preservation of custom skills.
-Full tests: 5,336 passed, 5 skipped; lint, TypeScript, Compose and formatting passed.
-Real 1AE/1BE appliance validation remains necessary before distribution.
-
-## toB v0.2.25-toB validation (2026-10-12)
-
-Based on `toB/master`, this release carries the master v0.2.25 Codex history
-recovery adapter without the toC skills92 archive. `config.json` and Compose use
-`v0.2.25-toB`; the description and HLX-AIO-1AE/HLX-AIO-1BE restrictions are unchanged.
-AionCore and the pinned CLI versions are unchanged.
-
-The local Linux ARM64 image is `agent-hub:local-v0.2.25-toB`, also tagged
-`helix-aio.tencentcloudcr.com/application/agent-hub:v0.2.25-toB`. It is not published.
-Docker Hub digest metadata lookup stalled; the build used the cached Node images
-listed above, both verified as 22.23.1. Dockerfile digest defaults are unchanged.
-
-- Full unit/integration/regression suite: 5,366 passed, 5 skipped.
-- Lint, formatting and TypeScript checks passed.
-- The isolated image smoke discovered a device-owned skill and six system skills,
-  with no toC corpus.
-- Both native CLIs switched all five models and used the selected model in the
-  next mock gateway request, before and after container replacement.
-- Missing Codex rollout recovery preserved Studio messages and restored saved
-  visible context; unused threads resumed after container replacement.
-- Native Codex command execution and sandbox write denial passed.
-
-The gateway is a deterministic protocol fixture, not the real KB service.
-Real 1AE/1BE appliance deployment and KB routing remain separate release checks.
