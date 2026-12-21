@@ -48,6 +48,7 @@ services:
       - OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
       - OTEL_EXPORTER_OTLP_PROTOCOL=${OTEL_EXPORTER_OTLP_PROTOCOL:-http/protobuf}
       - HAPPY_SERVER_URL=${HAPPY_SERVER_URL:-https://studio-server.jova.bio}
+      - WORKSTATION_BASE_URL=${WORKSTATION_BASE_URL:-https://workstation.newidea.pro}
       # 官方技能已在镜像构建阶段展开；/data/skills 仍是用户的“我的技能”。
       - AIONUI_BUILTIN_SKILLS_PATH=/etc/agent-hub/builtin-skills-hub
       # skill 依赖落到数据卷，容器更新重建不丢，空目录时无副作用。

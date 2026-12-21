@@ -37,7 +37,7 @@ RUN set -eu; \
       official_count=$((official_count + 1)); \
     done; \
     test "$official_count" -eq 93; \
-    test "$(find auto-inject -mindepth 2 -maxdepth 2 -type f -name SKILL.md | wc -l)" -eq 6; \
+    test "$(find auto-inject -mindepth 2 -maxdepth 2 -type f -name SKILL.md | wc -l)" -eq 7; \
     test -z "$(find . -type l -print -quit)"
 
 # ---- Builder ---------------------------------------------------------------
@@ -176,8 +176,11 @@ COPY docker/agent-hub/codex/ /etc/agent-hub/codex/
 COPY docker/agent-hub/otel/ /etc/agent-hub/otel/
 
 # auto-inject skills are vendored from AionCore v0.2.2, including the new
-# conversation-create and session-message tools. Keep them aligned with the backend.
+# conversation-create and session-message tools, plus fork-owned workstation-task.
 COPY --from=official-skills /opt/agent-hub/builtin-skills-hub/ /etc/agent-hub/builtin-skills-hub/
+RUN chmod 755 /etc/agent-hub/builtin-skills-hub/auto-inject/workstation-task/cli/workstation-cli.mjs \
+    && ln -sf /etc/agent-hub/builtin-skills-hub/auto-inject/workstation-task/cli/workstation-cli.mjs /usr/local/bin/workstation-cli \
+    && workstation-cli --version
 
 # ARM64 Node 运行时回归检查：v0.2.12 曾在 Dirent 遍历和两个周期任务中
 # 触发 SIGILL（退出码 132）。让问题在构建阶段失败，而不是发布后才暴露。
