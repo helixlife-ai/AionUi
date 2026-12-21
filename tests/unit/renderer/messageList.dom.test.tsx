@@ -16,6 +16,7 @@ import {
   useUpdateMessageList,
 } from '@/renderer/pages/conversation/Messages/hooks';
 import MessageList from '@/renderer/pages/conversation/Messages/MessageList';
+import { mergeTimelineItems } from '@/renderer/utils/chat/timeline';
 
 const { parseDiffMock, useTeamPermissionMock } = vi.hoisted(() => ({
   parseDiffMock: vi.fn(),
@@ -262,6 +263,60 @@ describe('MessageList', () => {
       diff: 'diff',
     });
     useTeamPermissionMock.mockReturnValue(null);
+  });
+
+  it('keeps a streamed reply after its optimistic question when the browser clock is ahead', () => {
+    const question = {
+      ...createTextMessage(),
+      id: 'question',
+      msg_id: 'question',
+      position: 'right' as const,
+      created_at: 10000,
+    };
+    const reply = { ...createTextMessage(), id: 'reply', msg_id: 'reply', created_at: 1000 };
+    render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={[question, reply]}>{children}</Wrapper> });
+    expect(screen.getAllByTestId(/^msgtext-/).map((node) => node.dataset.testid)).toEqual([
+      'msgtext-question',
+      'msgtext-reply',
+    ]);
+  });
+
+  it('keeps a tool card between response blocks even when its timestamp is older', () => {
+    const question = {
+      ...createTextMessage(),
+      id: 'question',
+      msg_id: 'question',
+      position: 'right' as const,
+      created_at: 10000,
+    };
+    const reply = { ...createTextMessage(), id: 'reply', msg_id: 'reply', created_at: 2000 };
+    const tool = { ...createAcpToolCall(), created_at: 1000 };
+    const result = { ...createTextMessage(), id: 'result', msg_id: 'result', created_at: 3000 };
+    render(<MessageList />, {
+      wrapper: ({ children }) => <Wrapper messages={[question, reply, tool, result]}>{children}</Wrapper>,
+    });
+    expect(screen.getAllByTestId(/^(msgtext-|tool-summary$)/).map((node) => node.dataset.testid)).toEqual([
+      'msgtext-question',
+      'msgtext-reply',
+      'tool-summary',
+      'msgtext-result',
+    ]);
+  });
+
+  it('does not move a reply without a timestamp above its question', () => {
+    const question = {
+      ...createTextMessage(),
+      id: 'question',
+      msg_id: 'question',
+      position: 'right' as const,
+      created_at: 10000,
+    };
+    const reply = { ...createTextMessage(), id: 'reply', msg_id: 'reply', created_at: undefined };
+    render(<MessageList />, { wrapper: ({ children }) => <Wrapper messages={[question, reply]}>{children}</Wrapper> });
+    expect(screen.getAllByTestId(/^msgtext-/).map((node) => node.dataset.testid)).toEqual([
+      'msgtext-question',
+      'msgtext-reply',
+    ]);
   });
 
   it('never renders a plan as a stream row (it belongs to ConversationPlanBar)', () => {
@@ -656,5 +711,54 @@ describe('MessageList', () => {
     expect(screen.getByTestId('tool-summary')).toHaveTextContent(message.id);
     expect(screen.queryByTestId('file-changes')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tool-group')).not.toBeInTheDocument();
+  });
+});
+
+describe('message timeline artifacts', () => {
+  const time = (item: { id: string; created_at: number }) => item.created_at;
+
+  it('inserts artifacts chronologically while preserving equal-time message order', () => {
+    const messages = [
+      { id: 'question', created_at: 10 },
+      { id: 'reply', created_at: 20 },
+    ];
+    const artifacts = [
+      { id: 'late', created_at: 30 },
+      { id: 'tie', created_at: 20 },
+      { id: 'early', created_at: 5 },
+    ];
+    expect(mergeTimelineItems(messages, artifacts, time).map((item) => item.id)).toEqual([
+      'early',
+      'question',
+      'reply',
+      'tie',
+      'late',
+    ]);
+    expect(artifacts.map((item) => item.id)).toEqual(['late', 'tie', 'early']);
+  });
+
+  it('does not reorder messages with skewed clocks when artifacts are present', () => {
+    const messages = [
+      { id: 'question', created_at: 100 },
+      { id: 'reply', created_at: 10 },
+    ];
+    expect(mergeTimelineItems(messages, [{ id: 'artifact', created_at: 20 }], time).map((item) => item.id)).toEqual([
+      'question',
+      'reply',
+      'artifact',
+    ]);
+  });
+
+  it('handles an empty message timeline', () => {
+    expect(
+      mergeTimelineItems(
+        [],
+        [
+          { id: 'later', created_at: 20 },
+          { id: 'earlier', created_at: 10 },
+        ],
+        time
+      ).map((item) => item.id)
+    ).toEqual(['earlier', 'later']);
   });
 });

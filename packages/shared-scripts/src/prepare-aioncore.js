@@ -21,8 +21,29 @@ const os = require('os');
 const path = require('path');
 const { verifyBundledAioncoreResources } = require('./verify-bundled-aioncore-resources');
 
-const GITHUB_OWNER = 'iOfficeAI';
-const GITHUB_REPO = 'AionCore';
+const DEFAULT_GITHUB_OWNER = 'helixlife-ai';
+const DEFAULT_GITHUB_REPO = 'AionCore';
+
+/**
+ * Resolve the GitHub owner/repo the aioncore binary is fetched from.
+ *
+ * Defaults to the fork `helixlife-ai/AionCore`, which carries the channel
+ * media transfer work the upstream v0.2.2 release lacks. Set
+ * `AIONUI_BACKEND_REPO` (format `owner/repo`) to point at another repo or an
+ * internal mirror without editing this file — that keeps the upstream merge
+ * surface to a single switch instead of a renamed constant.
+ */
+function resolveBackendRepo() {
+  const raw = (process.env.AIONUI_BACKEND_REPO || '').trim();
+  if (raw) {
+    const match = /^([^/\s]+)\/([^/\s]+)$/.exec(raw);
+    if (match) {
+      return { owner: match[1], repo: match[2] };
+    }
+    console.warn(`  Ignoring AIONUI_BACKEND_REPO="${raw}" (expected "owner/repo")`);
+  }
+  return { owner: DEFAULT_GITHUB_OWNER, repo: DEFAULT_GITHUB_REPO };
+}
 
 const ACTIONS_ARTIFACT_TARGETS = {
   'darwin-arm64': {
@@ -160,10 +181,11 @@ function verifyPreparedAioncoreBundle(projectRoot, platform, arch) {
  */
 function resolveLatestTag() {
   const token = process.env.GH_TOKEN || process.env.GITHUB_TOKEN || '';
+  const { owner, repo } = resolveBackendRepo();
 
   // 1. Try gh CLI (honours GH_TOKEN automatically)
   try {
-    const out = execSync(`gh api repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest --jq .tag_name`, {
+    const out = execSync(`gh api repos/${owner}/${repo}/releases/latest --jq .tag_name`, {
       encoding: 'utf-8',
       timeout: 15000,
     }).trim();
@@ -175,7 +197,7 @@ function resolveLatestTag() {
   // 2. Curl with optional token to avoid rate-limit 403
   try {
     const authArgs = token ? ['-H', `Authorization: token ${token}`] : [];
-    const args = ['-fsSL', ...authArgs, `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`];
+    const args = ['-fsSL', ...authArgs, `https://api.github.com/repos/${owner}/${repo}/releases/latest`];
     const out = execFileSync('curl', args, { encoding: 'utf-8', timeout: 15000 });
     const tag = JSON.parse(out).tag_name;
     if (tag) return tag;
@@ -207,22 +229,42 @@ function getAssetName(platform, arch, tag) {
 }
 
 function getDownloadUrl(assetName, tag) {
-  return `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases/download/${tag}/${assetName}`;
+  const { owner, repo } = resolveBackendRepo();
+  return `https://github.com/${owner}/${repo}/releases/download/${tag}/${assetName}`;
 }
 
-function downloadFile(url, outputPath) {
+/**
+ * Download a GitHub release asset.
+ *
+ * For public repos this is a plain unauthenticated fetch. When GH_TOKEN /
+ * GITHUB_TOKEN is set, the Authorization header is added so a private fork or
+ * a rate-limited CI runner can still fetch the asset. curl strips the header
+ * on the cross-host redirect to the object store, so the token is not leaked
+ * to the CDN.
+ */
+function downloadReleaseAsset(url, outputPath) {
   console.log(`  Downloading aioncore from ${url}`);
+  const token = getGitHubToken();
+
   if (process.platform === 'win32') {
-    const ps = `$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '${url}' -OutFile '${outputPath.replace(/'/g, "''")}'`;
+    const headers = token ? `-Headers @{ Authorization = 'Bearer ${token}' }` : '';
+    const ps = `$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '${url}' -OutFile '${outputPath.replace(/'/g, "''")}' ${headers}`;
     execFileSync('powershell', ['-NoProfile', '-NonInteractive', '-Command', ps], {
       timeout: 120000,
     });
     return;
   }
+
+  const authArgs = token ? ['-H', `Authorization: Bearer ${token}`] : [];
   try {
-    execFileSync('curl', ['-L', '--fail', '--silent', '--show-error', '-o', outputPath, url], { timeout: 120000 });
+    execFileSync('curl', ['-L', '--fail', '--silent', '--show-error', ...authArgs, '-o', outputPath, url], {
+      timeout: 120000,
+    });
   } catch {
-    execFileSync('wget', ['-q', '-O', outputPath, url], { timeout: 120000 });
+    const wgetArgs = token
+      ? ['-q', '--header', `Authorization: Bearer ${token}`, '-O', outputPath, url]
+      : ['-q', '-O', outputPath, url];
+    execFileSync('wget', wgetArgs, { timeout: 120000 });
   }
 }
 
@@ -333,9 +375,8 @@ function downloadFileWithAuth(url, outputPath) {
 }
 
 function listActionsArtifacts(runId) {
-  const response = githubApiGetJson(
-    `repos/${GITHUB_OWNER}/${GITHUB_REPO}/actions/runs/${runId}/artifacts?per_page=100`
-  );
+  const { owner, repo } = resolveBackendRepo();
+  const response = githubApiGetJson(`repos/${owner}/${repo}/actions/runs/${runId}/artifacts?per_page=100`);
   return Array.isArray(response?.artifacts) ? response.artifacts : [];
 }
 
@@ -344,6 +385,7 @@ function downloadAndExtractActionsArtifact(platform, arch, runId) {
   if (!expectedArtifactName) {
     throw new Error(`Unsupported AionCore Actions artifact target: ${platform}-${arch}`);
   }
+  const { owner: backendOwner, repo: backendRepo } = resolveBackendRepo();
 
   const artifacts = listActionsArtifacts(runId);
   const availableArtifactNames = artifacts
@@ -373,7 +415,7 @@ function downloadAndExtractActionsArtifact(platform, arch, runId) {
 
   const downloadUrl =
     artifact.archive_download_url ||
-    `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/actions/artifacts/${artifact.id}/zip`;
+    `https://api.github.com/repos/${backendOwner}/${backendRepo}/actions/artifacts/${artifact.id}/zip`;
   console.log(`  Downloading aioncore from AionCore run ${runId} artifact ${expectedArtifactName}`);
   downloadFileWithAuth(downloadUrl, artifactZipPath);
   extractArchive(artifactZipPath, artifactExtractDir, platform);
@@ -414,7 +456,7 @@ function downloadAndExtract(platform, arch, tag) {
   removeDirectorySafe(tempDir);
   ensureDirectory(tempDir);
 
-  downloadFile(url, archivePath);
+  downloadReleaseAsset(url, archivePath);
   extractArchive(archivePath, extractDir, platform);
 
   const binaryName = getBinaryName(platform);
@@ -587,5 +629,6 @@ module.exports = {
   getActionsArtifactMissingMessage,
   getActionsArtifactName,
   prepareAioncore,
+  resolveBackendRepo,
   verifyPreparedAioncoreBundle,
 };

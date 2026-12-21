@@ -6,7 +6,7 @@ import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { seedMissingThread, verifyRecovery, verifyUnusedThread } from './historyRecovery.mjs';
 
-const image = process.argv[2] || 'agent-hub:local-v0.2.25-toB';
+const image = process.argv[2] || 'agent-hub:local-v0.2.27-toB';
 const modelDefinitions = JSON.parse(
   fs.readFileSync('packages/desktop/src/renderer/components/agent/StudioModelSelector/models.json', 'utf8')
 );
@@ -206,7 +206,7 @@ try {
     name,
     'sh',
     '-c',
-    'test ! -e /etc/agent-hub/builtin-skills-hub && test ! -e /etc/agent-hub/official-skills.tar.xz && test -L /data/builtin-skills-hub/tob-fixture && test -r /data/builtin-skills-hub/tob-fixture/SKILL.md && test "$(find /etc/agent-hub/auto-inject -name SKILL.md | wc -l)" -eq 6'
+    'test ! -e /etc/agent-hub/builtin-skills-hub && test ! -e /etc/agent-hub/official-skills.tar.xz && test -L /data/builtin-skills-hub/tob-fixture && test -r /data/builtin-skills-hub/tob-fixture/SKILL.md && test -L /data/builtin-skills-hub/channel-file-send && test -r /data/builtin-skills-hub/channel-file-send/SKILL.md && test "$(find /etc/agent-hub/auto-inject -name SKILL.md | wc -l)" -eq 6'
   );
   const builtin = JSON.parse(
     docker(
@@ -222,8 +222,12 @@ try {
     builtin.some((skill) => skill.name === 'tob-fixture'),
     'Device skill must be registered in the backend'
   );
-  assert(builtin.length <= 7, 'The curated toC corpus must not appear in the backend catalog');
-  console.log('PASS: toB device skill discovered; six system skills retained; toC corpus absent');
+  assert(
+    builtin.some((skill) => skill.name === 'channel-file-send'),
+    'Channel file-send skill must be registered in the backend'
+  );
+  assert(builtin.length <= 8, 'The curated toC corpus must not appear in the backend catalog');
+  console.log('PASS: toB device skill discovered; six system skills and channel file-send retained; toC corpus absent');
   const versionInfo = docker(
     'exec',
     name,
@@ -251,7 +255,7 @@ try {
   const manifest = JSON.parse(
     docker('exec', name, 'cat', '/app/aionui-web/bundled-aioncore/linux-arm64/manifest.json')
   );
-  assert.equal(manifest.version, 'v0.2.2');
+  assert.equal(manifest.version, 'v0.2.3');
   const assistants = await api('/api/assistants');
   fs.writeFileSync(path.join(directory, 'assistants.json'), JSON.stringify(assistants, null, 2));
   const conversations = [];

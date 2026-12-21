@@ -67,8 +67,11 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
           provenance: false
+          # aioncore 的来源仓库。fork 发布版只存在于 helixlife-ai/AionCore，
+          # 用仓库变量覆盖可切回上游 iOfficeAI/AionCore。
           build-args: |
             GH_TOKEN=${{ secrets.GH_TOKEN }}
+            AIONUI_BACKEND_REPO=${{ vars.AIONUI_BACKEND_REPO || 'helixlife-ai/AionCore' }}
 
       - name: Sync image to Tencent Registry via server
         uses: appleboy/ssh-action@v1.0.3

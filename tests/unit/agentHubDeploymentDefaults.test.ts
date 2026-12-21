@@ -28,11 +28,11 @@ describe('Agent Hub deployment defaults', () => {
     expect(compose).not.toContain('studio-server.newidea.pro');
   });
 
-  it('uses the v0.2.25-toB release consistently', () => {
-    expect(deploymentConfig.version).toBe('v0.2.25-toB');
+  it('uses the v0.2.27-toB release consistently', () => {
+    expect(deploymentConfig.version).toBe('v0.2.27-toB');
     expect(deploymentConfig.desc.trim()).not.toBe('');
     expect(deploymentConfig.desc).not.toMatch(/&#|<[^>]+>/);
-    expect(compose).toContain('application/agent-hub:v0.2.25-toB');
+    expect(compose).toContain('application/agent-hub:v0.2.27-toB');
     expect(`${compose}\n${JSON.stringify(deploymentConfig)}`).not.toContain('v0.2.16');
   });
 
@@ -40,6 +40,8 @@ describe('Agent Hub deployment defaults', () => {
     expect(fs.existsSync(path.resolve('docker/agent-hub/official-skills.tar.xz'))).toBe(false);
     expect(dockerfile).not.toContain('official-skills.tar.xz');
     expect(compose).toContain('openclaw:/opt/openclaw-ws:ro');
+    expect(dockerfile).toContain('COPY docker/agent-hub/channel-file-send/ /etc/agent-hub/channel-file-send/');
+    expect(fs.existsSync(path.resolve('docker/agent-hub/channel-file-send/SKILL.md'))).toBe(true);
   });
 
   it('targets only the two toB device models', () => {
@@ -64,7 +66,13 @@ describe('Agent Hub deployment defaults', () => {
   });
 });
 
-describe('AionCore v0.2.2 deployment compatibility', () => {
+describe('AionCore v0.2.3 deployment compatibility', () => {
+  it('pins the fork release and keeps the source repository configurable', () => {
+    const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { aioncoreVersion: string };
+    expect(pkg.aioncoreVersion).toBe('v0.2.3');
+    expect(dockerfile).toContain('ARG AIONUI_BACKEND_REPO=helixlife-ai/AionCore');
+    expect(dockerfile).toContain('ENV AIONUI_BACKEND_REPO=${AIONUI_BACKEND_REPO}');
+  });
   it('pins official stable CLI releases and checks the binaries', () => {
     expect(dockerfile).toContain('ARG CLAUDE_CODE_VERSION=2.1.287');
     expect(dockerfile).toContain('ARG CODEX_VERSION=0.162.1');

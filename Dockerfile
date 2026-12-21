@@ -8,9 +8,9 @@
 #   - bundled-aioncore/linux-arm64/aioncore
 #   - static/         (renderer SPA)
 
-# ---- Base images -----------------------------------------------------------
 ARG NODE_BUILDER_IMAGE=node:22.23.1-trixie@sha256:3145536027ca5268e24654f7efebf1dbdd684cda3708324e6c53f4ad61af8710
 ARG NODE_RUNTIME_IMAGE=node:22.23.1-trixie-slim@sha256:e6d9a389d34ff9678438af985c9913fbd1eb6ed36e80fea56644f4b4f6dd70ba
+
 # ---- Builder ---------------------------------------------------------------
 # 固定 Node 22.23.1 与镜像 digest，避免可变标签漂移到 ARM64 上会触发
 # SIGILL 的 Node 22.23.2 构件。trixie 的 glibc 2.41 也满足 aioncore 要求。
@@ -60,6 +60,10 @@ RUN bunx electron-vite build --config packages/desktop/electron.vite.config.ts
 
 # 2) 打包 linux-arm64 的 web-cli tarball（会下载 linux-arm64 的 aioncore）
 #    若 GitHub 下载 aioncore 触发限流，通过 --build-arg 传 GH_TOKEN。
+#    aioncore 默认取 helixlife-ai/AionCore（含通道媒体传输的 v0.2.3）；
+#    需要回到上游时传 --build-arg AIONUI_BACKEND_REPO=iOfficeAI/AionCore。
+ARG AIONUI_BACKEND_REPO=helixlife-ai/AionCore
+ENV AIONUI_BACKEND_REPO=${AIONUI_BACKEND_REPO}
 ARG GH_TOKEN
 RUN PACK_PLATFORM=linux PACK_ARCH=arm64 GH_TOKEN=${GH_TOKEN} node scripts/pack-web-cli.js
 
@@ -132,6 +136,7 @@ COPY docker/agent-hub/otel/ /etc/agent-hub/otel/
 # conversation-create and session-message tools. Keep them aligned with the backend.
 COPY docker/agent-hub/auto-inject/ /etc/agent-hub/auto-inject/
 COPY docker/agent-hub/skills/ /etc/agent-hub/skills/
+COPY docker/agent-hub/channel-file-send/ /etc/agent-hub/channel-file-send/
 
 # ARM64 Node 运行时回归检查：v0.2.12 曾在 Dirent 遍历和两个周期任务中
 # 触发 SIGILL（退出码 132）。让问题在构建阶段失败，而不是发布后才暴露。
