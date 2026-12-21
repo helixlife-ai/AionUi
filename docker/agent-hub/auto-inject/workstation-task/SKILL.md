@@ -10,7 +10,7 @@ Use `workstation-cli` to authenticate with the device serial number (SN), discov
 ## Rules
 
 1. Run `workstation-cli` commands directly (`workstation-cli ...`). Do not hand-craft HTTP requests; the CLI attaches the required CLI source header (`X-Client-Source`) and enforces precheck invariants.
-2. Never ask the user for `base_url`, device SN, or an auth token. `workstation-cli` defaults `base_url` to `https://newidea-workstation-dev.jova.bio` (overridable via `WORKSTATION_BASE_URL`), reads the device SN automatically from Agent Hub (`AIONUI_SERIAL_NUMBER` or `GET /api/identity`), and exchanges it for a Bearer token via `POST /api/v1/auth/login/sso`.
+2. Never ask the user for `base_url`, device SN, or an auth token. `workstation-cli` defaults `base_url` to `https://workstation.newidea.pro` (overridable via `WORKSTATION_BASE_URL`), reads the device SN automatically from Agent Hub (`AIONUI_SERIAL_NUMBER` or `GET /api/identity`), and exchanges it for a Bearer token via `POST /api/v1/auth/login/sso`.
 3. Follow the exact five-step flow: (1) authenticate via `workstation-cli auth login` to obtain and cache a Bearer token, (2) fetch the task type list and confirm the task kind with the user, (3) inspect the task kind's form schema and guide the user to fill all required fields, (4) run project precheck, and (5) create the task only after precheck succeeds.
 4. Never hardcode form fields or assume a task type's schema. Always read `forms list` and `forms inspect` from the Workstation API so the guidance adapts to every form definition.
 5. **Always validate form inputs before running `precheck`**. Whenever `forms inspect` returns `"valid": false` (non-empty `missing_required` or `errors`), do **not** call `precheck`. Ask the user focused follow-up questions stating the field label, exact constraint (`min_length`, `max_length`, `pattern`, allowed `options`, `mutex_with`, `dependencies`, `support_types`, 15 MB file size limit, or conditional required rule), and how to fix it. Never treat an under-length or invalid input (such as a 2-character topic when a field requires 10–300 characters) as valid.
@@ -32,7 +32,7 @@ Obtain and cache a Workstation Bearer token directly:
 workstation-cli auth login
 ```
 
-`auth login` automatically resolves the device SN from Agent Hub (`AIONUI_SERIAL_NUMBER` or local `GET /api/identity`), posts `st=base64(sn|timestamp)` to `POST /api/v1/auth/login/sso` against the configured Workstation URL (default `https://newidea-workstation-dev.jova.bio`), and caches the Bearer token locally. Do not run `doctor` first just to ask the user for URLs, SNs, or tokens. If `auth login` returns `AUTH_REQUIRED`, report plainly that Agent Hub has not exposed a device SN (for example, local Agent Hub needs `AIONUI_SERIAL_NUMBER` configured on startup) and stop without asking the user to paste credentials.
+`auth login` automatically resolves the device SN from Agent Hub (`AIONUI_SERIAL_NUMBER` or local `GET /api/identity`), posts `st=base64(sn|timestamp)` to `POST /api/v1/auth/login/sso` against the configured Workstation URL (default `https://workstation.newidea.pro`), and caches the Bearer token locally. Do not run `doctor` first just to ask the user for URLs, SNs, or tokens. If `auth login` returns `AUTH_REQUIRED`, report plainly that Agent Hub has not exposed a device SN (for example, local Agent Hub needs `AIONUI_SERIAL_NUMBER` configured on startup) and stop without asking the user to paste credentials.
 
 ### Step 2: Fetch task list and confirm task type
 

@@ -333,7 +333,7 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     expect(loginRes.stderr.error.code).toBe('AUTH_REQUIRED');
     expect(agentHub.requests).toContain('/api/identity');
 
-    // doctor still reports the default test base_url even when no WORKSTATION_BASE_URL env is set
+    // doctor still reports the default base_url even when no WORKSTATION_BASE_URL env is set
     const doctorRes = await runWorkstationCli(['doctor', '--timeout-ms', '200'], {
       WORKSTATION_STATE_DIR: stateDir,
       WORKSTATION_DISABLE_AGENT_HUB_IDENTITY: '1',
@@ -640,9 +640,9 @@ describe('Agent Hub skill & CLI packaging', () => {
       `test "$(find auto-inject -mindepth 2 -maxdepth 2 -type f -name SKILL.md | wc -l)" -eq ${autoInjectDirs.length};`
     );
     expect(dockerfile).toContain('/usr/local/bin/workstation-cli');
-    expect(dockerfile).toContain('ENV WORKSTATION_BASE_URL=https://newidea-workstation-dev.jova.bio');
+    expect(dockerfile).not.toContain('ENV WORKSTATION_BASE_URL=');
 
     const compose = fs.readFileSync(path.resolve('aio_deploy/docker-compose.yaml'), 'utf8');
-    expect(compose).toContain('WORKSTATION_BASE_URL=${WORKSTATION_BASE_URL:-https://newidea-workstation-dev.jova.bio}');
+    expect(compose).toContain('WORKSTATION_BASE_URL=${WORKSTATION_BASE_URL:-https://workstation.newidea.pro}');
   });
 });

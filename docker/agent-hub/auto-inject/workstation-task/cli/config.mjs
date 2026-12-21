@@ -2,7 +2,7 @@ import os from 'node:os';
 import path from 'node:path';
 
 export const CLI_VERSION = '0.1.0';
-export const DEFAULT_BASE_URL = 'https://newidea-workstation-dev.jova.bio';
+export const DEFAULT_BASE_URL = 'https://workstation.newidea.pro';
 export const DEFAULT_AGENT_HUB_PORTS = [25808, 25809, 25810];
 export const DEFAULT_IDENTITY_TIMEOUT_MS = 1_500;
 export const DEFAULT_SOURCE_HEADER_NAME = 'X-Client-Source';

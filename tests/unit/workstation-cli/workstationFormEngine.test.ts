@@ -19,10 +19,10 @@ const conditionalBriefSchema = DEFAULT_MOCK_TASK_TYPES[1];
 const attachmentReviewSchema = DEFAULT_MOCK_TASK_TYPES[2];
 
 describe('CLI config & source header resolution', () => {
-  it('defaults base_url to the test environment and task creation to /api/v1/writing with X-Client-Source header', () => {
+  it('defaults base_url to production and task creation to /api/v1/writing with X-Client-Source header', () => {
     const cfg = resolveConfig({}, {});
     expect(cfg.baseUrl).toBe(DEFAULT_BASE_URL);
-    expect(cfg.baseUrl).toBe('https://newidea-workstation-dev.jova.bio');
+    expect(cfg.baseUrl).toBe('https://workstation.newidea.pro');
     expect(cfg.taskCreateEndpoint).toBe('/api/v1/writing');
     expect(cfg.sourceHeaderName).toBe('X-Client-Source');
     expect(cfg.sourceHeaderValue).toBe('aionui-workstation-cli');

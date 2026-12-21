@@ -27,7 +27,7 @@ Usage:
   workstation-cli task result --task-id ID [--output PATH.md] [--export-docx PATH.docx]
 
 Global options:
-  --base-url URL          Workstation API base URL (default: https://newidea-workstation-dev.jova.bio; env: WORKSTATION_BASE_URL)
+  --base-url URL          Workstation API base URL (default: https://workstation.newidea.pro; env: WORKSTATION_BASE_URL)
   --agent-hub-url URL     Agent Hub WebUI URL for /api/identity SN lookup (env: AGENT_HUB_URL / AIONUI_WEBUI_URL)
   --source-header NAME    CLI source header name (default: X-Client-Source; env: WORKSTATION_SOURCE_HEADER)
   --source VALUE          CLI source header value (default: aionui-workstation-cli; env: WORKSTATION_CLIENT_SOURCE)
