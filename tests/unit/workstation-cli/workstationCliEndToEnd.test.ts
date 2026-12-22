@@ -6,8 +6,8 @@ import path from 'node:path';
 import { promisify } from 'node:util';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
+  CLIENT_TYPE_HEADER_VALUE,
   DEFAULT_BASE_URL,
-  DEFAULT_SOURCE_HEADER_VALUE,
   DEFAULT_USER_AGENT,
 } from '../../../docker/agent-hub/auto-inject/workstation-task/cli/config.mjs';
 import { startMockWorkstationServer } from '../../../docker/agent-hub/auto-inject/workstation-task/cli/mockServer.mjs';
@@ -244,10 +244,11 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     // Token was cached on `auth login` and reused without re-logging in on every command
     expect(server.requests.filter((r) => r.path.startsWith('/api/v1/auth/login/sso'))).toHaveLength(1);
 
-    // Every outbound HTTP request must carry the CLI source header & User-Agent
+    // Every outbound HTTP request must carry X-Client-Type & User-Agent without X-Client-Source
     expect(server.requests.length).toBeGreaterThan(0);
     for (const req of server.requests) {
-      expect(req.headers['x-client-source']).toBe(DEFAULT_SOURCE_HEADER_VALUE);
+      expect(req.headers['x-client-source']).toBeUndefined();
+      expect(req.headers['x-client-type']).toBe(CLIENT_TYPE_HEADER_VALUE);
       expect(req.headers['user-agent']).toBe(DEFAULT_USER_AGENT);
     }
     // Every created task was authenticated with the SSO-issued Bearer token
@@ -383,22 +384,6 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     expect(refreshed.exitCode).toBe(0);
     expect(refreshed.stdout.data.passed).toBe(true);
     expect(server.requests.filter((r) => r.path.startsWith('/api/v1/auth/login/sso'))).toHaveLength(1);
-  });
-
-  it('supports overriding the CLI source header name and value', async () => {
-    const server = await startMockWorkstationServer();
-    cleanups.push(() => server.close());
-    const stateDir = makeTempDir('ws-cli-header-');
-
-    const res = await runWorkstationCli(
-      ['forms', 'list', '--source-header', 'X-Workstation-Origin', '--source', 'agent-hub-cli-test'],
-      {
-        WORKSTATION_BASE_URL: server.baseUrl,
-        WORKSTATION_STATE_DIR: stateDir,
-      }
-    );
-    expect(res.exitCode).toBe(0);
-    expect(server.requests[0].headers['x-workstation-origin']).toBe('agent-hub-cli-test');
   });
 
   it('blocks task creation without precheck and never submits to POST /api/v1/writing when precheck fails', async () => {

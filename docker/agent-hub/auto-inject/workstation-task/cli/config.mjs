@@ -5,8 +5,8 @@ export const CLI_VERSION = '0.1.0';
 export const DEFAULT_BASE_URL = 'https://workstation.newidea.pro';
 export const DEFAULT_AGENT_HUB_PORTS = [25808, 25809, 25810];
 export const DEFAULT_IDENTITY_TIMEOUT_MS = 1_500;
-export const DEFAULT_SOURCE_HEADER_NAME = 'X-Client-Source';
-export const DEFAULT_SOURCE_HEADER_VALUE = 'aionui-workstation-cli';
+export const CLIENT_TYPE_HEADER_NAME = 'X-Client-Type';
+export const CLIENT_TYPE_HEADER_VALUE = 'cli';
 export const DEFAULT_USER_AGENT = `aionui-workstation-cli/${CLI_VERSION}`;
 export const DEFAULT_TASK_CREATE_ENDPOINT = '/api/v1/writing';
 export const DEFAULT_PRECHECK_TTL_MS = 30 * 60 * 1000;
@@ -48,19 +48,6 @@ export function normalizeBaseUrl(rawUrl) {
     throw new CliError('CONFIG_ERROR', `Unsupported Workstation URL protocol: ${parsed.protocol}`);
   }
   return parsed.toString().replace(/\/+$/, '');
-}
-
-/**
- * Validates HTTP header name characters to avoid malformed request headers.
- * @param {string} rawName
- * @returns {string}
- */
-export function normalizeHeaderName(rawName) {
-  const name = (rawName || DEFAULT_SOURCE_HEADER_NAME).trim();
-  if (!/^[A-Za-z0-9-]+$/.test(name)) {
-    throw new CliError('CONFIG_ERROR', `Invalid source header name: ${name}`);
-  }
-  return name;
 }
 
 /**
@@ -130,19 +117,6 @@ export function resolveConfig(flags = {}, env = process.env) {
   const rawBaseUrl = hasExplicitBaseUrlFlag
     ? /** @type {string} */ (flags['base-url'])
     : env.WORKSTATION_BASE_URL || env.NEXT_PUBLIC_API_PREFIX || DEFAULT_BASE_URL;
-  const sourceHeaderName = normalizeHeaderName(
-    (typeof flags['source-header'] === 'string' && flags['source-header']) ||
-      env.WORKSTATION_SOURCE_HEADER ||
-      DEFAULT_SOURCE_HEADER_NAME
-  );
-  const sourceHeaderValue = (
-    (typeof flags.source === 'string' && flags.source) ||
-    env.WORKSTATION_CLIENT_SOURCE ||
-    DEFAULT_SOURCE_HEADER_VALUE
-  ).trim();
-  if (!sourceHeaderValue) {
-    throw new CliError('CONFIG_ERROR', 'CLI source header value cannot be empty.');
-  }
 
   const token = (typeof flags.token === 'string' && flags.token.trim()) || (env.WORKSTATION_TOKEN || '').trim() || '';
   const flagSn = typeof flags.sn === 'string' ? flags.sn.trim() : '';
@@ -181,8 +155,6 @@ export function resolveConfig(flags = {}, env = process.env) {
   return {
     baseUrl,
     taskCreateEndpoint: DEFAULT_TASK_CREATE_ENDPOINT,
-    sourceHeaderName,
-    sourceHeaderValue,
     userAgent: DEFAULT_USER_AGENT,
     token,
     serialNumber,
