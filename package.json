@@ -262,7 +262,7 @@
   "engines": {
     "node": ">=22 <25"
   },
-  "aioncoreVersion": "v0.2.3",
+  "aioncoreVersion": "v0.2.4",
   "electronRebuild": {
     "electronVersion": "^37.3.1"
   },

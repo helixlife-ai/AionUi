@@ -28,11 +28,11 @@ describe('Agent Hub deployment defaults', () => {
     expect(compose).not.toContain('studio-server.newidea.pro');
   });
 
-  it('uses the v0.2.26 release consistently', () => {
-    expect(deploymentConfig.version).toBe('v0.2.26');
+  it('uses the v0.2.27 release consistently', () => {
+    expect(deploymentConfig.version).toBe('v0.2.27');
     expect(deploymentConfig.desc.trim()).not.toBe('');
     expect(deploymentConfig.desc).not.toMatch(/&#|<[^>]+>/);
-    expect(compose).toContain('application/agent-hub:v0.2.26');
+    expect(compose).toContain('application/agent-hub:v0.2.27');
     expect(`${compose}\n${JSON.stringify(deploymentConfig)}`).not.toContain('v0.2.16');
   });
 
@@ -57,10 +57,10 @@ describe('Agent Hub deployment defaults', () => {
   });
 });
 
-describe('AionCore v0.2.3 deployment compatibility', () => {
+describe('AionCore v0.2.4 deployment compatibility', () => {
   it('pins the fork release and keeps the source repository configurable', () => {
     const pkg = JSON.parse(fs.readFileSync(path.resolve('package.json'), 'utf8')) as { aioncoreVersion: string };
-    expect(pkg.aioncoreVersion).toBe('v0.2.3');
+    expect(pkg.aioncoreVersion).toBe('v0.2.4');
     expect(dockerfile).toContain('ARG AIONUI_BACKEND_REPO=helixlife-ai/AionCore');
     expect(dockerfile).toContain('ENV AIONUI_BACKEND_REPO=${AIONUI_BACKEND_REPO}');
   });

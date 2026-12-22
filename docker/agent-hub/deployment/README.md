@@ -1,6 +1,6 @@
-# Agent Hub v0.2.26 — upstream 2.2.2 integration
+# Agent Hub v0.2.27 — upstream 2.2.2 integration
 
-This deployment pairs AionUi **2.2.2** with AionCore **v0.2.3**. The image tag in
+This deployment pairs AionUi **2.2.2** with AionCore **v0.2.4**. The image tag in
 `docker-compose.yaml` and the appliance version in `config.json` must advance
 together; updating only the frontend package leaves devices running the old image.
 The image must be built and published before distributing this compose file.
@@ -9,14 +9,14 @@ The image must be built and published before distributing this compose file.
 
 | Component          | Pinned version                | Basis                                      |
 | ------------------ | ----------------------------- | ------------------------------------------ |
-| AionCore           | v0.2.3                        | `package.json`                             |
+| AionCore           | v0.2.4                        | `package.json`                             |
 | Claude Code        | 2.1.287                       | Official `stable` channel, 2026-10-10      |
 | Codex              | 0.162.1                       | Official non-prerelease, 2026-10-10        |
 | Node               | 22.23.1, Debian trixie, ARM64 | Existing appliance SIGILL regression guard |
 | Bun (builder only) | 1.3.14                        | Matches the locally validated toolchain    |
 
-AionCore v0.2.3 is the fork release `helixlife-ai/AionCore`, built from upstream
-v0.2.2 plus the channel media transfer work. The image build fetches it from
+AionCore v0.2.4 is the fork release `helixlife-ai/AionCore`, built from upstream
+v0.2.2 plus the channel media transfer and scheduled result push work. The image build fetches it from
 that fork, which is the default source repository; pass
 `--build-arg AIONUI_BACKEND_REPO=iOfficeAI/AionCore` to build against upstream
 instead. `GH_TOKEN` is optional here because the fork is public — it only
