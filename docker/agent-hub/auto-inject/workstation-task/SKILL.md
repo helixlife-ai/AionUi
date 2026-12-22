@@ -9,7 +9,7 @@ Use `workstation-cli` to authenticate with the device serial number (SN), discov
 
 ## Rules
 
-1. Run `workstation-cli` commands directly (`workstation-cli ...`). Do not hand-craft HTTP requests; the CLI attaches the required CLI source header (`X-Client-Source`) and enforces precheck invariants.
+1. Run `workstation-cli` commands directly (`workstation-cli ...`). Do not hand-craft HTTP requests; the CLI attaches the required client type header (`X-Client-Type: cli`) and enforces precheck invariants.
 2. Never ask the user for `base_url`, device SN, or an auth token. `workstation-cli` defaults `base_url` to `https://workstation.newidea.pro` (overridable via `WORKSTATION_BASE_URL`), reads the device SN automatically from Agent Hub (`AIONUI_SERIAL_NUMBER` or `GET /api/identity`), and exchanges it for a Bearer token via `POST /api/v1/auth/login/sso`.
 3. Follow the exact five-step flow: (1) authenticate via `workstation-cli auth login` to obtain and cache a Bearer token, (2) fetch the task type list and confirm the task kind with the user, (3) inspect the task kind's form schema and guide the user to fill all required fields, (4) run project precheck (**skip this step for `PPT` tasks**, i.e. `task_kind: "PPT"`), and (5) create the task (after precheck succeeds, or directly after Step 3 for `PPT` tasks).
 4. Never hardcode form fields or assume a task type's schema. Always read `forms list` and `forms inspect` from the Workstation API so the guidance adapts to every form definition.

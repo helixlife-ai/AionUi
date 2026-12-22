@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CLIENT_TYPE_HEADER_NAME,
+  CLIENT_TYPE_HEADER_VALUE,
   CliError,
   DEFAULT_BASE_URL,
   normalizeAgentHubUrl,
-  normalizeHeaderName,
   resolveConfig,
 } from '../../../docker/agent-hub/auto-inject/workstation-task/cli/config.mjs';
+import { buildRequestHeaders } from '../../../docker/agent-hub/auto-inject/workstation-task/cli/httpClient.mjs';
 import {
   computeInputHash,
   evaluateForm,
@@ -18,20 +20,27 @@ const genericReportSchema = DEFAULT_MOCK_TASK_TYPES[0];
 const conditionalBriefSchema = DEFAULT_MOCK_TASK_TYPES[1];
 const attachmentReviewSchema = DEFAULT_MOCK_TASK_TYPES[2];
 
-describe('CLI config & source header resolution', () => {
-  it('defaults base_url to production and task creation to /api/v1/writing with X-Client-Source header', () => {
+describe('CLI config & request header resolution', () => {
+  it('defaults base_url to production and task creation to /api/v1/writing', () => {
     const cfg = resolveConfig({}, {});
     expect(cfg.baseUrl).toBe(DEFAULT_BASE_URL);
     expect(cfg.baseUrl).toBe('https://workstation.newidea.pro');
     expect(cfg.taskCreateEndpoint).toBe('/api/v1/writing');
-    expect(cfg.sourceHeaderName).toBe('X-Client-Source');
-    expect(cfg.sourceHeaderValue).toBe('aionui-workstation-cli');
+  });
+
+  it('attaches X-Client-Type: cli without X-Client-Source to Workstation request headers', () => {
+    const cfg = resolveConfig({}, {});
+    const headers = buildRequestHeaders(cfg, 'test-token', { Accept: 'application/json' });
+    expect(headers[CLIENT_TYPE_HEADER_NAME]).toBe(CLIENT_TYPE_HEADER_VALUE);
+    expect(headers['X-Client-Type']).toBe('cli');
+    expect(headers['X-Client-Source']).toBeUndefined();
+    expect(headers.Authorization).toBe('Bearer test-token');
+    expect(headers.Accept).toBe('application/json');
   });
 
   it('normalizes explicit Agent Hub identity URLs and rejects malformed values', () => {
     expect(normalizeAgentHubUrl('http://127.0.0.1:25808/api/identity/')).toBe('http://127.0.0.1:25808');
     expect(() => normalizeAgentHubUrl('ftp://127.0.0.1:25808')).toThrowError(CliError);
-    expect(() => normalizeHeaderName('Bad Header!')).toThrowError(CliError);
   });
 });
 

@@ -571,7 +571,7 @@ export async function startMockWorkstationServer(options = {}) {
         result_files: [],
         delivers: [],
         docx_bytes: Buffer.from('PK\x03\x04mock-docx-content'),
-        client_source: req.headers['x-client-source'] || null,
+        client_type: req.headers['x-client-type'] || null,
         authorization: req.headers.authorization || null,
         created_at: new Date().toISOString(),
         created_at_ts: nowSec,

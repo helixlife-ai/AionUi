@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { CliError, normalizeBaseUrl } from './config.mjs';
+import { CLIENT_TYPE_HEADER_NAME, CLIENT_TYPE_HEADER_VALUE, CliError, normalizeBaseUrl } from './config.mjs';
 import { clearAuthToken, loadAuthToken, saveAuthToken } from './precheckStore.mjs';
 
 const MIME_BY_EXT = {
@@ -105,7 +105,7 @@ export function parsePrecheckSseText(rawText) {
 }
 
 /**
- * Builds common CLI source headers attached to every Workstation HTTP request.
+ * Builds common CLI headers attached to every Workstation HTTP request.
  * @param {ReturnType<import('./config.mjs').resolveConfig>} config
  * @param {string} [bearerToken]
  * @param {Record<string, string>} [extraHeaders]
@@ -114,7 +114,7 @@ export function parsePrecheckSseText(rawText) {
 export function buildRequestHeaders(config, bearerToken = '', extraHeaders = {}) {
   /** @type {Record<string, string>} */
   const headers = {
-    [config.sourceHeaderName]: config.sourceHeaderValue,
+    [CLIENT_TYPE_HEADER_NAME]: CLIENT_TYPE_HEADER_VALUE,
     'User-Agent': config.userAgent,
     ...extraHeaders,
   };

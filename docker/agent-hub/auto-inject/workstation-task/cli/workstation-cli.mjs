@@ -29,8 +29,6 @@ Usage:
 Global options:
   --base-url URL          Workstation API base URL (default: https://workstation.newidea.pro; env: WORKSTATION_BASE_URL)
   --agent-hub-url URL     Agent Hub WebUI URL for /api/identity SN lookup (env: AGENT_HUB_URL / AIONUI_WEBUI_URL)
-  --source-header NAME    CLI source header name (default: X-Client-Source; env: WORKSTATION_SOURCE_HEADER)
-  --source VALUE          CLI source header value (default: aionui-workstation-cli; env: WORKSTATION_CLIENT_SOURCE)
   --token TOKEN           Bearer token (env: WORKSTATION_TOKEN)
   --sn SERIAL             AIO serial number override (auto-resolved from AIONUI_SERIAL_NUMBER or Agent Hub /api/identity)
   --state-dir DIR         Auth & precheck state directory (env: WORKSTATION_STATE_DIR)
@@ -40,7 +38,7 @@ Global options:
 
 Workflow invariants:
   - Resolve AIO SN automatically from Agent Hub (env or GET /api/identity) and exchange for Bearer token via POST /api/v1/auth/login/sso.
-  - Every request includes the CLI source header (default X-Client-Source: aionui-workstation-cli).
+  - Every request includes the client type header (X-Client-Type: cli).
   - Task creation (POST /api/v1/writing) requires a passing precheck whose input hash matches the exact submitted input (except precheck-exempt task kinds such as PPT, which create directly after local schema validation).
   - Any input change after precheck invalidates the receipt and requires re-running precheck.
 `;
@@ -314,10 +312,6 @@ export async function runCli(argv, env = process.env) {
           version: CLI_VERSION,
           base_url: config.baseUrl,
           task_create_endpoint: config.taskCreateEndpoint,
-          source_header: {
-            name: config.sourceHeaderName,
-            value: config.sourceHeaderValue,
-          },
           user_agent: config.userAgent,
           auth_mode: config.token
             ? 'bearer_token'
@@ -355,10 +349,6 @@ export async function runCli(argv, env = process.env) {
           agent_hub_identity_url: loginResult.identityUrl,
           base_url: config.baseUrl,
           token_cached: true,
-          source_header: {
-            name: config.sourceHeaderName,
-            value: config.sourceHeaderValue,
-          },
         },
       },
     };
@@ -623,10 +613,6 @@ export async function runCli(argv, env = process.env) {
           precheck_id: verifiedRecord ? verifiedRecord.precheck_id : null,
           input_hash: evaluation.inputHash,
           endpoint: created.endpoint,
-          source_header: {
-            name: config.sourceHeaderName,
-            value: config.sourceHeaderValue,
-          },
           log_id: created.logId,
         },
       },
