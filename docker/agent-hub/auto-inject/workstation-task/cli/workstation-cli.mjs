@@ -22,7 +22,7 @@ Usage:
   workstation-cli forms options --task-kind KIND [--group GROUP] [--path PATH] [--query Q]
   workstation-cli files upload --file PATH
   workstation-cli precheck --task-kind KIND (--input-json JSON | --input-file PATH | --input-stdin)
-  workstation-cli task create --task-kind KIND --precheck-id ID (--input-json JSON | --input-file PATH | --input-stdin) [--precheck-options-json JSON]
+  workstation-cli task create --task-kind KIND [--precheck-id ID] (--input-json JSON | --input-file PATH | --input-stdin) [--precheck-options-json JSON]
   workstation-cli task list [--kind KIND] [--page N] [--limit N] [--start-date YYYY-MM-DD] [--end-date YYYY-MM-DD]
   workstation-cli task result --task-id ID [--output PATH.md] [--export-docx PATH.docx]
 
@@ -41,9 +41,20 @@ Global options:
 Workflow invariants:
   - Resolve AIO SN automatically from Agent Hub (env or GET /api/identity) and exchange for Bearer token via POST /api/v1/auth/login/sso.
   - Every request includes the CLI source header (default X-Client-Source: aionui-workstation-cli).
-  - Task creation (POST /api/v1/writing) requires a passing precheck whose input hash matches the exact submitted input.
+  - Task creation (POST /api/v1/writing) requires a passing precheck whose input hash matches the exact submitted input (except precheck-exempt task kinds such as PPT, which create directly after local schema validation).
   - Any input change after precheck invalidates the receipt and requires re-running precheck.
 `;
+
+const PRECHECK_EXEMPT_TASK_KINDS = new Set(['PPT']);
+
+/**
+ * Returns whether the given task kind requires remote precheck before task creation.
+ * @param {string} taskKind
+ * @returns {boolean}
+ */
+function isPrecheckRequired(taskKind) {
+  return !PRECHECK_EXEMPT_TASK_KINDS.has(taskKind.trim().toUpperCase());
+}
 
 /**
  * Parses CLI argv into positional arguments and `--key value` / `--flag` options.
@@ -364,6 +375,7 @@ export async function runCli(argv, env = process.env) {
       cooldown_seconds: item.cooldown_seconds ?? 0,
       field_count: Array.isArray(item.form?.body) ? item.form.body.length : 0,
       has_conditional_fields: Boolean(item.form?.ifs && Object.keys(item.form.ifs).length > 0),
+      requires_precheck: isPrecheckRequired(String(item.task_kind || '')),
       has_precheck_options: Array.isArray(item.precheck_options) && item.precheck_options.length > 0,
     }));
     return {
@@ -398,6 +410,7 @@ export async function runCli(argv, env = process.env) {
           errors: evaluation.errors,
           visible_fields: evaluation.visibleFields,
           normalized_form: evaluation.normalizedForm,
+          requires_precheck: isPrecheckRequired(evaluation.taskKind),
           precheck_options: Array.isArray(schema.precheck_options) ? schema.precheck_options : [],
         },
       },
@@ -450,6 +463,14 @@ export async function runCli(argv, env = process.env) {
     const taskTypes = await client.listTaskTypes();
     const schema = findTaskType(taskTypes, taskKind);
     const evaluation = evaluateForm(schema, input);
+
+    if (!isPrecheckRequired(evaluation.taskKind)) {
+      throw new CliError(
+        'PRECHECK_NOT_SUPPORTED',
+        `Precheck is skipped for task kind '${evaluation.taskKind}'. Call \`workstation-cli task create --task-kind ${evaluation.taskKind}\` directly without --precheck-id.`,
+        { task_kind: evaluation.taskKind }
+      );
+    }
 
     if (!evaluation.valid) {
       throw new CliError(
@@ -525,7 +546,8 @@ export async function runCli(argv, env = process.env) {
     const input = await readFormInput(flags, true);
     const precheckOptionSelections = readOptionalJsonFlag(flags, 'precheck-options-json');
 
-    if (!precheckId.trim()) {
+    const requiresPrecheck = isPrecheckRequired(taskKind);
+    if (requiresPrecheck && !precheckId.trim()) {
       throw new CliError(
         'PRECHECK_REQUIRED',
         'Task creation requires a passed precheck. Run `workstation-cli precheck` first and pass --precheck-id <id>.'
@@ -535,11 +557,14 @@ export async function runCli(argv, env = process.env) {
     const taskTypes = await client.listTaskTypes();
     const schema = findTaskType(taskTypes, taskKind);
     const evaluation = evaluateForm(schema, input);
+    const taskRequiresPrecheck = isPrecheckRequired(evaluation.taskKind);
 
     if (!evaluation.valid) {
       throw new CliError(
         'SCHEMA_VALIDATION_FAILED',
-        `Form input failed schema validation for '${evaluation.taskKind}'. Fix missing or invalid fields and re-run precheck.`,
+        taskRequiresPrecheck
+          ? `Form input failed schema validation for '${evaluation.taskKind}'. Fix missing or invalid fields and re-run precheck.`
+          : `Form input failed schema validation for '${evaluation.taskKind}'. Fix missing or invalid fields before creating the task.`,
         {
           task_kind: evaluation.taskKind,
           input_hash: evaluation.inputHash,
@@ -549,30 +574,37 @@ export async function runCli(argv, env = process.env) {
       );
     }
 
-    const verifiedRecord = verifyPrecheckForTask(config.stateDir, {
-      precheckId,
-      baseUrl: config.baseUrl,
-      taskKind: evaluation.taskKind,
-      currentInputHash: evaluation.inputHash,
-    });
+    let verifiedRecord = null;
+    /** @type {Record<string, unknown>} */
+    let normalizedPrecheckOptions = {};
 
-    const requiredPrecheckOptions = resolveRequiredPrecheckOptions(
-      schema,
-      typeof verifiedRecord.level === 'string' ? verifiedRecord.level : null
-    );
-    const optionCheck = validatePrecheckOptionSelections(requiredPrecheckOptions, precheckOptionSelections);
-    if (!optionCheck.valid) {
-      throw new CliError('PRECHECK_OPTIONS_INVALID', 'Missing or invalid required precheck option selections.', {
-        precheck_id: precheckId,
-        errors: optionCheck.errors,
-        required_precheck_options: requiredPrecheckOptions,
+    if (taskRequiresPrecheck) {
+      verifiedRecord = verifyPrecheckForTask(config.stateDir, {
+        precheckId,
+        baseUrl: config.baseUrl,
+        taskKind: evaluation.taskKind,
+        currentInputHash: evaluation.inputHash,
       });
+
+      const requiredPrecheckOptions = resolveRequiredPrecheckOptions(
+        schema,
+        typeof verifiedRecord.level === 'string' ? verifiedRecord.level : null
+      );
+      const optionCheck = validatePrecheckOptionSelections(requiredPrecheckOptions, precheckOptionSelections);
+      if (!optionCheck.valid) {
+        throw new CliError('PRECHECK_OPTIONS_INVALID', 'Missing or invalid required precheck option selections.', {
+          precheck_id: precheckId,
+          errors: optionCheck.errors,
+          required_precheck_options: requiredPrecheckOptions,
+        });
+      }
+      normalizedPrecheckOptions = optionCheck.normalized;
     }
 
     const mergedForm = {
       ...evaluation.normalizedForm,
-      ...(verifiedRecord.extras && typeof verifiedRecord.extras === 'object' ? verifiedRecord.extras : {}),
-      ...optionCheck.normalized,
+      ...(verifiedRecord?.extras && typeof verifiedRecord.extras === 'object' ? verifiedRecord.extras : {}),
+      ...normalizedPrecheckOptions,
     };
 
     const created = await client.createTask({
@@ -588,7 +620,7 @@ export async function runCli(argv, env = process.env) {
         data: {
           task_id: created.taskId,
           task_kind: evaluation.taskKind,
-          precheck_id: verifiedRecord.precheck_id,
+          precheck_id: verifiedRecord ? verifiedRecord.precheck_id : null,
           input_hash: evaluation.inputHash,
           endpoint: created.endpoint,
           source_header: {

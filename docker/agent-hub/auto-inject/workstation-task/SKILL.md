@@ -5,19 +5,19 @@ description: Create and track NewIdea Workstation tasks and fetch finished Markd
 
 # NewIdea Workstation Task Creation & Result Retrieval
 
-Use `workstation-cli` to authenticate with the device serial number (SN), discover Workstation task types and form fields, guide the user through collecting required inputs, run project precheck, create the task via `POST /api/v1/writing`, check task status, and retrieve finished Markdown results (and optional `.docx` exports).
+Use `workstation-cli` to authenticate with the device serial number (SN), discover Workstation task types and form fields, guide the user through collecting required inputs, run project precheck (skipped for `PPT` tasks), create the task via `POST /api/v1/writing`, check task status, and retrieve finished Markdown results (and optional `.docx` exports).
 
 ## Rules
 
 1. Run `workstation-cli` commands directly (`workstation-cli ...`). Do not hand-craft HTTP requests; the CLI attaches the required CLI source header (`X-Client-Source`) and enforces precheck invariants.
 2. Never ask the user for `base_url`, device SN, or an auth token. `workstation-cli` defaults `base_url` to `https://workstation.newidea.pro` (overridable via `WORKSTATION_BASE_URL`), reads the device SN automatically from Agent Hub (`AIONUI_SERIAL_NUMBER` or `GET /api/identity`), and exchanges it for a Bearer token via `POST /api/v1/auth/login/sso`.
-3. Follow the exact five-step flow: (1) authenticate via `workstation-cli auth login` to obtain and cache a Bearer token, (2) fetch the task type list and confirm the task kind with the user, (3) inspect the task kind's form schema and guide the user to fill all required fields, (4) run project precheck, and (5) create the task only after precheck succeeds.
+3. Follow the exact five-step flow: (1) authenticate via `workstation-cli auth login` to obtain and cache a Bearer token, (2) fetch the task type list and confirm the task kind with the user, (3) inspect the task kind's form schema and guide the user to fill all required fields, (4) run project precheck (**skip this step for `PPT` tasks**, i.e. `task_kind: "PPT"`), and (5) create the task (after precheck succeeds, or directly after Step 3 for `PPT` tasks).
 4. Never hardcode form fields or assume a task type's schema. Always read `forms list` and `forms inspect` from the Workstation API so the guidance adapts to every form definition.
-5. **Always validate form inputs before running `precheck`**. Whenever `forms inspect` returns `"valid": false` (non-empty `missing_required` or `errors`), do **not** call `precheck`. Ask the user focused follow-up questions stating the field label, exact constraint (`min_length`, `max_length`, `pattern`, allowed `options`, `mutex_with`, `dependencies`, `support_types`, 15 MB file size limit, or conditional required rule), and how to fix it. Never treat an under-length or invalid input (such as a 2-character topic when a field requires 10–300 characters) as valid.
+5. **Always validate form inputs before running `precheck` (or `task create` for `PPT`)**. Whenever `forms inspect` returns `"valid": false` (non-empty `missing_required` or `errors`), do **not** call `precheck` or `task create`. Ask the user focused follow-up questions stating the field label, exact constraint (`min_length`, `max_length`, `pattern`, allowed `options`, `mutex_with`, `dependencies`, `support_types`, 15 MB file size limit, or conditional required rule), and how to fix it. Never treat an under-length or invalid input (such as a 2-character topic when a field requires 10–300 characters) as valid.
 6. Re-run `forms inspect` with the accumulated JSON whenever the user picks or changes a controlling option (such as a `radio` or `select` field) because conditional `ifs` rules can reveal new required fields or hide earlier ones.
 7. For cascading `select` fields (`cascading: true`), query valid choices with `workstation-cli forms options` instead of guessing option values.
 8. For `upload` fields, upload each local file first with `workstation-cli files upload --file <path>` and place the returned file metadata array into the form JSON.
-9. Run `workstation-cli precheck` before `workstation-cli task create`. If `precheck` fails (`SCHEMA_VALIDATION_FAILED` or `PRECHECK_FAILED`), explain the exact failure reason to the user, guide them to adjust their inputs, and do not call `task create`.
+9. For all task types **except `PPT`**, run `workstation-cli precheck` before `workstation-cli task create`. If `precheck` fails (`SCHEMA_VALIDATION_FAILED` or `PRECHECK_FAILED`), explain the exact failure reason to the user, guide them to adjust their inputs, and do not call `task create`. **For `PPT` tasks (`task_kind: "PPT"`), do not call `workstation-cli precheck` — once `forms inspect` reports `"valid": true`, call `workstation-cli task create --task-kind PPT` directly without `--precheck-id`.**
 10. Every `precheck_id` is bound to the SHA-256 hash of the exact input it validated. If the user edits any field after precheck, run `workstation-cli precheck` again to obtain a new `precheck_id` before calling `task create`.
 11. If `precheck` returns non-empty `required_precheck_options`, present those options to the user and pass their selection with `--precheck-options-json` when calling `task create`.
 12. Never print or repeat raw tokens, SN codes, or secret environment variables in replies.
@@ -97,7 +97,9 @@ Keep asking concise follow-up questions until `forms inspect` reports `"valid": 
   - `NsfcProposal` (`File`): max **5** files, `.docx` / `.pdf`.
   - `PPT` (`File`): max **1** file, `.pdf` / `.docx`.
 
-### Step 4: Run project precheck
+### Step 4: Run project precheck (skip for `PPT`)
+
+> **`PPT` tasks (`task_kind: "PPT"`)**: Skip Step 4. Do **not** call `workstation-cli precheck` for `PPT` tasks; once `forms inspect` reports `"valid": true`, proceed directly to Step 5 and call `workstation-cli task create` without `--precheck-id`.
 
 ```bash
 workstation-cli precheck --task-kind GenericReport --input-json '{"title":"周报任务","language":"zh"}'
@@ -115,6 +117,14 @@ workstation-cli task create \
   --task-kind GenericReport \
   --precheck-id pchk_example123 \
   --input-json '{"title":"周报任务","language":"zh"}'
+```
+
+For `PPT` tasks (`task_kind: "PPT"`), omit `--precheck-id` and create the task directly after `forms inspect` passes:
+
+```bash
+workstation-cli task create \
+  --task-kind PPT \
+  --input-json '{"File":[{"id":"file_1","name":"report.pdf","extension":".pdf"}]}'
 ```
 
 When `required_precheck_options` were returned by `precheck`, include `--precheck-options-json`:
