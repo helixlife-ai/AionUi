@@ -87,7 +87,7 @@ export const mergeTimelineItems = <T>(
   getCreatedAt: (item: T) => number
 ): T[] => {
   const result = [...messages];
-  for (const item of [...auxiliary].sort((a, b) => getCreatedAt(a) - getCreatedAt(b))) {
+  for (const item of [...auxiliary].toSorted((a, b) => getCreatedAt(a) - getCreatedAt(b))) {
     let insertAt = 0;
     for (let i = 0; i < result.length; i++) {
       if (getCreatedAt(result[i]) <= getCreatedAt(item)) insertAt = i + 1;

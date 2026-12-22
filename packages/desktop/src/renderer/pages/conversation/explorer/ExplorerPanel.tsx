@@ -12,7 +12,7 @@
  * a right-click "Remove from project" action; the workspace root is immutable.
  */
 
-import { Button, Dropdown, Menu, Tree } from '@arco-design/web-react';
+import { Button, Dropdown, Menu, Tooltip, Tree } from '@arco-design/web-react';
 import { isElectronDesktop } from '@/renderer/utils/platform';
 import type { TreeProps } from '@arco-design/web-react';
 import { Caution, MoreOne } from '@icon-park/react';
@@ -294,11 +294,21 @@ export const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
         >
           <FileTypeIcon node={{ name, relativePath: keyToRef(key).relative_path, isFile }} expanded={isExpanded} />
           {/* File names are code-like; bidi-neutral leading dots (.claude) must not flip under RTL. */}
-          {/* The label ellipsizes under a narrow panel; `title` surfaces the full
-              name on hover (desktop users otherwise cannot read a long name). */}
-          <span dir='ltr' className='overflow-hidden text-ellipsis whitespace-nowrap' title={name}>
-            {name}
-          </span>
+          {/* The label ellipsizes under a narrow panel; Tooltip surfaces the full
+              name immediately on hover (including inside embedded WebViews). */}
+          <Tooltip
+            content={
+              <span dir='ltr' className='break-all'>
+                {name}
+              </span>
+            }
+            mini
+            position='left'
+          >
+            <span dir='ltr' className='overflow-hidden text-ellipsis whitespace-nowrap min-w-0'>
+              {name}
+            </span>
+          </Tooltip>
           {degraded && <Caution theme='outline' size='14' className='flex-shrink-0' />}
         </span>
       );
@@ -414,7 +424,11 @@ export const ExplorerPanel: React.FC<ExplorerPanelProps> = ({
       const rowTitle = showWebActions ? (
         <span className='flex items-center min-w-0 w-full'>
           <span className='min-w-0 flex-1'>{title}</span>
-          <span onClick={(event) => event.stopPropagation()} onContextMenu={(event) => event.stopPropagation()}>
+          <span
+            className='flex-shrink-0'
+            onClick={(event) => event.stopPropagation()}
+            onContextMenu={(event) => event.stopPropagation()}
+          >
             <Dropdown trigger='click' position='br' droplist={renderMenu()}>
               <Button
                 type='text'

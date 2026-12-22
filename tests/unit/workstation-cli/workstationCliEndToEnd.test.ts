@@ -241,6 +241,9 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     );
     expect(attachmentTask.exitCode).toBe(0);
     expect(server.tasks).toHaveLength(3);
+    expect(server.tasks[2].form).toMatchObject({
+      attachments: [{ upload_file_id: uploadRes.stdout.data.id, type: 'document' }],
+    });
     // Token was cached on `auth login` and reused without re-logging in on every command
     expect(server.requests.filter((r) => r.path.startsWith('/api/v1/auth/login/sso'))).toHaveLength(1);
 
@@ -699,6 +702,9 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     });
     expect(created.stdout.data.task_id).toBeTruthy();
     expect(server.tasks).toHaveLength(1);
+    expect(server.tasks[0].form).toEqual({
+      File: [{ upload_file_id: uploadRes.stdout.data.id, type: 'document' }],
+    });
     expect(server.requests.filter((r) => r.path === '/api/v1/writing/precheck')).toHaveLength(0);
   });
 });

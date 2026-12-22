@@ -260,6 +260,43 @@ export async function startMockWorkstationServer(options = {}) {
   /** @type {Map<string, Record<string, unknown>>} */
   const uploadedFiles = new Map();
 
+  const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const VALID_UPLOAD_TYPES = new Set(['document', 'image', 'audio', 'video', 'custom']);
+
+  /**
+   * Validates upload fields against Workstation's `SkillOpsFileList` / `DifyFileList` contract.
+   * @param {string} taskKind
+   * @param {Record<string, unknown>} form
+   * @returns {string | null}
+   */
+  function validateUploadFields(taskKind, form) {
+    const schema = taskTypes.find((item) => item && item.task_kind === taskKind);
+    const body = Array.isArray(schema?.form?.body) ? schema.form.body : [];
+    for (const field of body) {
+      if (!field || field.type !== 'upload') continue;
+      const variable = String(field.variable || '');
+      if (!(variable in form) || form[variable] === undefined || form[variable] === null) continue;
+      const val = form[variable];
+      if (!Array.isArray(val)) {
+        return `Invalid value for variable '${variable}': expected type SkillOpsFileList.`;
+      }
+      for (const entry of val) {
+        if (
+          !entry ||
+          typeof entry !== 'object' ||
+          Array.isArray(entry) ||
+          typeof entry.upload_file_id !== 'string' ||
+          !UUID_RE.test(entry.upload_file_id) ||
+          typeof entry.type !== 'string' ||
+          !VALID_UPLOAD_TYPES.has(entry.type)
+        ) {
+          return `Invalid value for variable '${variable}': ${JSON.stringify(val)}, expected type SkillOpsFileList.`;
+        }
+      }
+    }
+    return null;
+  }
+
   /**
    * @param {http.ServerResponse} res
    * @param {number} statusCode
@@ -402,7 +439,7 @@ export async function startMockWorkstationServer(options = {}) {
       const dotIdx = filename.lastIndexOf('.');
       const extension = dotIdx >= 0 ? filename.slice(dotIdx) : '';
       const fileRecord = {
-        id: `file_${crypto.randomBytes(6).toString('hex')}`,
+        id: crypto.randomUUID(),
         name: filename,
         size: rawBuf.length,
         extension,
@@ -424,6 +461,12 @@ export async function startMockWorkstationServer(options = {}) {
         typeof parsedBody.task_input === 'object'
           ? parsedBody.task_input
           : {};
+
+      const uploadError = validateUploadFields(taskType, taskInput);
+      if (uploadError) {
+        sendJson(res, 200, { status: 'error', code: 4000, msg: uploadError, data: '' });
+        return;
+      }
 
       const serialized = JSON.stringify(taskInput);
       const shouldFail = serialized.includes('INVALID_PRECHECK') || serialized.includes('禁止提交');
@@ -509,7 +552,7 @@ export async function startMockWorkstationServer(options = {}) {
       const limit = Math.max(1, Number(parsedUrl.searchParams.get('limit') || 10));
       const kind = (parsedUrl.searchParams.get('kind') || '').trim();
 
-      const filtered = [...tasks].reverse().filter((item) => (!kind ? true : item.task_kind === kind));
+      const filtered = [...tasks].toReversed().filter((item) => (!kind ? true : item.task_kind === kind));
       const offset = (page - 1) * limit;
       const slice = filtered.slice(offset, offset + limit).map((item) => ({
         id: item.task_id,
@@ -549,6 +592,11 @@ export async function startMockWorkstationServer(options = {}) {
       const nowSec = Math.floor(Date.now() / 1000);
       const taskKind = parsedBody?.task_kind || '';
       const form = parsedBody?.form || {};
+      const uploadError = validateUploadFields(taskKind, form);
+      if (uploadError) {
+        sendJson(res, 200, { status: 'error', code: 4000, msg: uploadError, data: '' });
+        return;
+      }
       const title =
         (typeof form.title === 'string' && form.title) ||
         (typeof form.primary_topic === 'string' && form.primary_topic) ||

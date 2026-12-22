@@ -16,7 +16,7 @@ Use `workstation-cli` to authenticate with the device serial number (SN), discov
 5. **Always validate form inputs before running `precheck` (or `task create` for `PPT`)**. Whenever `forms inspect` returns `"valid": false` (non-empty `missing_required` or `errors`), do **not** call `precheck` or `task create`. Ask the user focused follow-up questions stating the field label, exact constraint (`min_length`, `max_length`, `pattern`, allowed `options`, `mutex_with`, `dependencies`, `support_types`, 15 MB file size limit, or conditional required rule), and how to fix it. Never treat an under-length or invalid input (such as a 2-character topic when a field requires 10–300 characters) as valid.
 6. Re-run `forms inspect` with the accumulated JSON whenever the user picks or changes a controlling option (such as a `radio` or `select` field) because conditional `ifs` rules can reveal new required fields or hide earlier ones.
 7. For cascading `select` fields (`cascading: true`), query valid choices with `workstation-cli forms options` instead of guessing option values.
-8. For `upload` fields, upload each local file first with `workstation-cli files upload --file <path>` and place the returned file metadata array into the form JSON.
+8. For `upload` fields, upload each local file first with `workstation-cli files upload --file <path>` and pass `[{"upload_file_id": "<returned id>", "type": "document"}]` in the form JSON (`type` is one of `document`, `image`, `audio`, `video`, `custom`; the CLI also normalizes raw `files upload` metadata objects into `{ upload_file_id, type }` before submission).
 9. For all task types **except `PPT`**, run `workstation-cli precheck` before `workstation-cli task create`. If `precheck` fails (`SCHEMA_VALIDATION_FAILED` or `PRECHECK_FAILED`), explain the exact failure reason to the user, guide them to adjust their inputs, and do not call `task create`. **For `PPT` tasks (`task_kind: "PPT"`), do not call `workstation-cli precheck` — once `forms inspect` reports `"valid": true`, call `workstation-cli task create --task-kind PPT` directly without `--precheck-id`.**
 10. Every `precheck_id` is bound to the SHA-256 hash of the exact input it validated. If the user edits any field after precheck, run `workstation-cli precheck` again to obtain a new `precheck_id` before calling `task create`.
 11. If `precheck` returns non-empty `required_precheck_options`, present those options to the user and pass their selection with `--precheck-options-json` when calling `task create`.
@@ -124,7 +124,7 @@ For `PPT` tasks (`task_kind: "PPT"`), omit `--precheck-id` and create the task d
 ```bash
 workstation-cli task create \
   --task-kind PPT \
-  --input-json '{"File":[{"id":"file_1","name":"report.pdf","extension":".pdf"}]}'
+  --input-json '{"File":[{"upload_file_id":"00000000-0000-0000-0000-000000000001","type":"document"}]}'
 ```
 
 When `required_precheck_options` were returned by `precheck`, include `--precheck-options-json`:
@@ -133,7 +133,7 @@ When `required_precheck_options` were returned by `precheck`, include `--prechec
 workstation-cli task create \
   --task-kind AttachmentReview \
   --precheck-id pchk_example456 \
-  --input-json '{"summary":"NEEDS_CONFIRM 审查","attachments":[{"id":"file_1","name":"a.pdf","extension":".pdf"}]}' \
+  --input-json '{"summary":"NEEDS_CONFIRM 审查","attachments":[{"upload_file_id":"00000000-0000-0000-0000-000000000001","type":"document"}]}' \
   --precheck-options-json '{"confirm_incomplete":true}'
 ```
 
