@@ -93,7 +93,7 @@ describe('generic form evaluation', () => {
     );
   });
 
-  it('validates upload field support_types and max_length', () => {
+  it('validates upload field support_types and max_length and normalizes to { upload_file_id, type }', () => {
     const badExt = evaluateForm(attachmentReviewSchema, {
       summary: 'Review docs',
       attachments: [{ id: 'f1', name: 'script.exe', extension: '.exe' }],
@@ -106,6 +106,68 @@ describe('generic form evaluation', () => {
       attachments: [{ id: 'f1', name: 'brief.pdf', extension: '.pdf' }],
     });
     expect(validUpload.valid).toBe(true);
+    expect(validUpload.normalizedForm.attachments).toEqual([{ upload_file_id: 'f1', type: 'document' }]);
+
+    const canonicalUpload = evaluateForm(attachmentReviewSchema, {
+      summary: 'Review docs',
+      attachments: [{ upload_file_id: 'f1', type: 'document' }],
+    });
+    expect(canonicalUpload.valid).toBe(true);
+    expect(canonicalUpload.normalizedForm.attachments).toEqual([{ upload_file_id: 'f1', type: 'document' }]);
+    expect(canonicalUpload.inputHash).toBe(validUpload.inputHash);
+
+    const stringIdUpload = evaluateForm(attachmentReviewSchema, {
+      summary: 'Review docs',
+      attachments: ['f1'],
+    });
+    expect(stringIdUpload.valid).toBe(true);
+    expect(stringIdUpload.normalizedForm.attachments).toEqual([{ upload_file_id: 'f1', type: 'document' }]);
+
+    const missingIdUpload = evaluateForm(attachmentReviewSchema, {
+      summary: 'Review docs',
+      attachments: [{ name: 'brief.pdf', extension: '.pdf' }],
+    });
+    expect(missingIdUpload.valid).toBe(false);
+    expect(missingIdUpload.errors).toContainEqual(
+      expect.objectContaining({ field: 'attachments', code: 'INVALID_UPLOAD_VALUE' })
+    );
+  });
+
+  it('infers upload file type from extension or mime_type when normalizing upload items', () => {
+    const mediaSchema = {
+      task_kind: 'MediaTask',
+      label: { zh_Hans: '媒体任务' },
+      disable: false,
+      form: {
+        body: [
+          {
+            variable: 'files',
+            label: { zh_Hans: '文件' },
+            type: 'upload',
+            required: true,
+            max_length: 5,
+            support_types: [],
+          },
+        ],
+      },
+    };
+    const evaluated = evaluateForm(mediaSchema, {
+      files: [
+        { id: 'u1', name: 'paper.pdf', extension: '.pdf' },
+        { id: 'u2', name: 'figure.png', extension: '.png' },
+        { id: 'u3', name: 'clip.mp3', extension: '.mp3' },
+        { id: 'u4', name: 'demo.mp4', extension: '.mp4' },
+        { id: 'u5', name: 'archive.zip', extension: '.zip' },
+      ],
+    });
+    expect(evaluated.valid).toBe(true);
+    expect(evaluated.normalizedForm.files).toEqual([
+      { upload_file_id: 'u1', type: 'document' },
+      { upload_file_id: 'u2', type: 'image' },
+      { upload_file_id: 'u3', type: 'audio' },
+      { upload_file_id: 'u4', type: 'video' },
+      { upload_file_id: 'u5', type: 'custom' },
+    ]);
   });
 
   it('rejects disabled task kinds', () => {

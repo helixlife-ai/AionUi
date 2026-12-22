@@ -8,6 +8,31 @@ const MAIN_VAR_NAME_MAX_LENGTH = 48;
 const MAIN_VAR_NAME_PATTERN = /^[A-Za-z0-9-]+$/;
 const PLACEHOLDER_RANGE_RE = /(\d+)\s*[-~—到至]\s*(\d+)\s*(?:个)?(?:字符|字)/;
 const PLACEHOLDER_MIN_RE = /(?:至少|不少于|最少|最低)\s*(\d+)\s*(?:个)?(?:字符|字)/;
+const VALID_UPLOAD_FILE_TYPES = new Set(['document', 'image', 'audio', 'video', 'custom']);
+const DOCUMENT_EXTENSIONS = new Set([
+  '.txt',
+  '.md',
+  '.markdown',
+  '.mdx',
+  '.pdf',
+  '.html',
+  '.xlsx',
+  '.xls',
+  '.vtt',
+  '.properties',
+  '.doc',
+  '.docx',
+  '.csv',
+  '.eml',
+  '.msg',
+  '.pptx',
+  '.ppt',
+  '.xml',
+  '.epub',
+]);
+const IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.gif', '.webp', '.svg']);
+const AUDIO_EXTENSIONS = new Set(['.mp3', '.m4a', '.wav', '.mpga']);
+const VIDEO_EXTENSIONS = new Set(['.mp4', '.mov', '.mpeg', '.webm']);
 
 /**
  * Produces a deterministic JSON representation with recursively sorted object
@@ -211,6 +236,76 @@ function extractUploadExtension(item) {
     }
   }
   return null;
+}
+
+/**
+ * Infers the Workstation upload file category (`document` | `image` | `audio` | `video` | `custom`)
+ * matching `DifyFileItemTypeEnum` / `SkillOpsFileItem.type` on the Workstation backend.
+ * Defaults to `'document'` when no extension or MIME hint is available (matching the web form).
+ * @param {unknown} item
+ * @returns {'document' | 'image' | 'audio' | 'video' | 'custom'}
+ */
+export function inferUploadFileType(item) {
+  if (item && typeof item === 'object') {
+    const record = /** @type {Record<string, unknown>} */ (item);
+    if (typeof record.type === 'string') {
+      const normalizedType = record.type.trim().toLowerCase();
+      if (VALID_UPLOAD_FILE_TYPES.has(normalizedType)) {
+        return /** @type {'document' | 'image' | 'audio' | 'video' | 'custom'} */ (normalizedType);
+      }
+    }
+    const ext = extractUploadExtension(record);
+    if (ext) {
+      if (DOCUMENT_EXTENSIONS.has(ext)) return 'document';
+      if (IMAGE_EXTENSIONS.has(ext)) return 'image';
+      if (AUDIO_EXTENSIONS.has(ext)) return 'audio';
+      if (VIDEO_EXTENSIONS.has(ext)) {
+        const mime = typeof record.mime_type === 'string' ? record.mime_type.trim().toLowerCase() : '';
+        if (ext === '.webm' && mime.startsWith('audio/')) return 'audio';
+        return 'video';
+      }
+      return 'custom';
+    }
+    if (typeof record.mime_type === 'string' && record.mime_type.trim()) {
+      const mime = record.mime_type.trim().toLowerCase();
+      if (mime.startsWith('image/')) return 'image';
+      if (mime.startsWith('audio/')) return 'audio';
+      if (mime.startsWith('video/')) return 'video';
+    }
+  }
+  return 'document';
+}
+
+/**
+ * Normalizes a single upload field entry into Workstation's `{ upload_file_id, type }` shape
+ * required by `SkillOpsFileList` and `DifyFileList`.
+ * Accepts canonical `{ upload_file_id, type }`, raw `POST /api/v1/file` metadata `{ id, name, extension }`,
+ * or a plain file ID string.
+ * @param {unknown} item
+ * @returns {{ upload_file_id: string, type: 'document' | 'image' | 'audio' | 'video' | 'custom' } | null}
+ */
+export function normalizeUploadFileItem(item) {
+  if (typeof item === 'string') {
+    const id = item.trim();
+    return id ? { upload_file_id: id, type: 'document' } : null;
+  }
+  if (!item || typeof item !== 'object' || Array.isArray(item)) {
+    return null;
+  }
+  const record = /** @type {Record<string, unknown>} */ (item);
+  const rawId =
+    typeof record.upload_file_id === 'string' && record.upload_file_id.trim()
+      ? record.upload_file_id.trim()
+      : typeof record.id === 'string' && record.id.trim()
+        ? record.id.trim()
+        : '';
+  if (!rawId) {
+    return null;
+  }
+  return {
+    upload_file_id: rawId,
+    type: inferUploadFileType(record),
+  };
 }
 
 /**
@@ -481,17 +576,24 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
         errors.push({
           field: field.variable,
           code: 'INVALID_UPLOAD_VALUE',
-          message: `Upload field '${field.variable}' (${field.label}) must be an array of uploaded file IDs or file objects.`,
+          message: `Upload field '${field.variable}' (${field.label}) must be an array of { upload_file_id, type } objects (or uploaded file metadata from \`files upload\`).`,
         });
       } else {
-        if (field.support_types.length > 0) {
-          const allowed = new Set(
-            field.support_types.map((ext) => {
-              const lower = ext.trim().toLowerCase();
-              return lower.startsWith('.') ? lower : `.${lower}`;
-            })
-          );
-          for (const item of normalizedVal) {
+        const allowed =
+          field.support_types.length > 0
+            ? new Set(
+                field.support_types.map((ext) => {
+                  const lower = ext.trim().toLowerCase();
+                  return lower.startsWith('.') ? lower : `.${lower}`;
+                })
+              )
+            : null;
+        /** @type {Array<{ upload_file_id: string, type: 'document' | 'image' | 'audio' | 'video' | 'custom' }>} */
+        const normalizedUploads = [];
+        let hasInvalidUploadItem = false;
+
+        for (const item of normalizedVal) {
+          if (allowed) {
             const ext = extractUploadExtension(item);
             if (ext && !allowed.has(ext)) {
               errors.push({
@@ -501,8 +603,6 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
               });
             }
           }
-        }
-        for (const item of normalizedVal) {
           if (item && typeof item === 'object') {
             const size = /** @type {Record<string, unknown>} */ (item).size;
             if (typeof size === 'number' && size > MAX_UPLOAD_FILE_BYTES) {
@@ -513,6 +613,20 @@ export function evaluateForm(taskTypeSchema, rawInput = {}) {
               });
             }
           }
+          const normalizedItem = normalizeUploadFileItem(item);
+          if (!normalizedItem) {
+            hasInvalidUploadItem = true;
+            errors.push({
+              field: field.variable,
+              code: 'INVALID_UPLOAD_VALUE',
+              message: `Upload field '${field.variable}' (${field.label}) contains an invalid file item; expected { upload_file_id, type } (or an uploaded file object with \`id\`).`,
+            });
+          } else {
+            normalizedUploads.push(normalizedItem);
+          }
+        }
+        if (!hasInvalidUploadItem) {
+          normalizedForm[field.variable] = normalizedUploads;
         }
       }
     }

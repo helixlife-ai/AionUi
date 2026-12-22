@@ -95,13 +95,21 @@ describe('ExplorerPanel arco expand roundtrip', () => {
     expect(fileNode?.className).toContain('is-leaf');
   });
 
-  it('exposes the full file name via title so a truncated label can be read on hover', async () => {
-    // Long generated-file names ellipsize under a narrow panel; the row must
-    // carry the untruncated name in `title` for a hover tooltip (bug 1000866).
-    const longName = 'a-very-long-generated-file-name-that-overflows-the-explorer-row.docx';
+  it('shows the full file name in a tooltip on hover and keeps the label shrinkable for ellipsis', async () => {
+    // Long generated-file names (such as workstation-result-<uuid>.docx) ellipsize
+    // under a narrow panel; hovering the label must surface the full name via Tooltip.
+    const longName = 'workstation-result-fef22fdb-1234-5678-9abc-def012345678.docx';
     configureExplorerStore(makePort({ [peKey('pe1', '')]: [file(longName)] }));
     render(<ExplorerPanel projectId='p1' roots={[{ pe_id: 'pe1', title: 'app', role: 'workspace' }]} />);
-    expect(await screen.findByText(longName)).toHaveAttribute('title', longName);
+
+    const label = await screen.findByText(longName);
+    expect(label.className).toContain('overflow-hidden');
+    expect(label.className).toContain('text-ellipsis');
+    expect(label.className).toContain('min-w-0');
+
+    fireEvent.mouseEnter(label);
+    const tooltip = await screen.findByRole('tooltip');
+    expect(tooltip).toHaveTextContent(longName);
   });
 });
 
