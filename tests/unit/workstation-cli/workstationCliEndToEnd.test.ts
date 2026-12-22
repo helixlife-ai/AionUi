@@ -611,6 +611,96 @@ describe('workstation-cli end-to-end against local mock Workstation server', () 
     expect(fs.readFileSync(mdPath, 'utf8')).toContain('## 参考文献\n[1] Smith et al. 2025\n[2] Chen et al. 2026');
     expect(fs.readFileSync(docxPath).toString('utf8')).toContain('mock-docx-content');
   });
+
+  it('skips precheck for PPT tasks and creates directly via POST /api/v1/writing after local schema validation', async () => {
+    const pptTaskType = {
+      task_kind: 'PPT',
+      label: { zh_Hans: 'PPT 生成', en_US: 'PPT Generation' },
+      order: 1,
+      disable: false,
+      cooldown_seconds: 0,
+      enable_batch_download: false,
+      form: {
+        body: [
+          {
+            variable: 'File',
+            label: { zh_Hans: '参考文档', en_US: 'Source Document' },
+            type: 'upload',
+            required: true,
+            max_length: 1,
+            support_types: ['.pdf', '.docx'],
+            ifs: [],
+            hidden: false,
+            disable: false,
+          },
+        ],
+        ifs: {},
+      },
+      precheck_options: null,
+    };
+
+    const server = await startMockWorkstationServer({ taskTypes: [pptTaskType] });
+    cleanups.push(() => server.close());
+    const stateDir = makeTempDir('ws-cli-ppt-state-');
+    const fixtureDir = makeTempDir('ws-cli-ppt-files-');
+    const sampleFile = path.join(fixtureDir, 'deck-source.pdf');
+    fs.writeFileSync(sampleFile, '%PDF-1.4 mock ppt source');
+
+    const baseEnv = {
+      WORKSTATION_BASE_URL: server.baseUrl,
+      WORKSTATION_STATE_DIR: stateDir,
+      AIONUI_SERIAL_NUMBER: 'SN-PPT-01',
+    };
+
+    // 1. forms list & forms inspect advertise requires_precheck: false for PPT
+    const listRes = await runWorkstationCli(['forms', 'list'], baseEnv);
+    expect(listRes.exitCode).toBe(0);
+    expect(listRes.stdout.data.forms[0]).toMatchObject({
+      task_kind: 'PPT',
+      requires_precheck: false,
+    });
+
+    const inspectRes = await runWorkstationCli(['forms', 'inspect', '--task-kind', 'PPT'], baseEnv);
+    expect(inspectRes.exitCode).toBe(0);
+    expect(inspectRes.stdout.data.requires_precheck).toBe(false);
+
+    // 2. Upload file and confirm calling precheck on PPT is rejected without calling remote precheck
+    const uploadRes = await runWorkstationCli(['files', 'upload', '--file', sampleFile], baseEnv);
+    expect(uploadRes.exitCode).toBe(0);
+    const validInput = JSON.stringify({ File: [uploadRes.stdout.data] });
+
+    const precheckRes = await runWorkstationCli(
+      ['precheck', '--task-kind', 'PPT', '--input-json', validInput],
+      baseEnv
+    );
+    expect(precheckRes.exitCode).toBe(1);
+    expect(precheckRes.stderr.error.code).toBe('PRECHECK_NOT_SUPPORTED');
+    expect(server.requests.filter((r) => r.path === '/api/v1/writing/precheck')).toHaveLength(0);
+
+    // 3. Direct task create still enforces local schema validation
+    const invalidCreate = await runWorkstationCli(
+      ['task', 'create', '--task-kind', 'PPT', '--input-json', JSON.stringify({})],
+      baseEnv
+    );
+    expect(invalidCreate.exitCode).toBe(1);
+    expect(invalidCreate.stderr.error.code).toBe('SCHEMA_VALIDATION_FAILED');
+    expect(server.tasks).toHaveLength(0);
+
+    // 4. Direct task create without --precheck-id succeeds and never hits remote precheck
+    const created = await runWorkstationCli(
+      ['task', 'create', '--task-kind', 'PPT', '--input-json', validInput],
+      baseEnv
+    );
+    expect(created.exitCode).toBe(0);
+    expect(created.stdout.data).toMatchObject({
+      task_kind: 'PPT',
+      precheck_id: null,
+      endpoint: '/api/v1/writing',
+    });
+    expect(created.stdout.data.task_id).toBeTruthy();
+    expect(server.tasks).toHaveLength(1);
+    expect(server.requests.filter((r) => r.path === '/api/v1/writing/precheck')).toHaveLength(0);
+  });
 });
 
 describe('Agent Hub skill & CLI packaging', () => {
@@ -623,6 +713,7 @@ describe('Agent Hub skill & CLI packaging', () => {
     expect(skillContent).toContain('workstation-cli forms list');
     expect(skillContent).toContain('workstation-cli precheck');
     expect(skillContent).toContain('workstation-cli task create');
+    expect(skillContent).toContain('--task-kind PPT');
     expect(skillContent).toContain('workstation-cli task list');
     expect(skillContent).toContain('workstation-cli task result');
     expect(skillContent).toContain('[AIONUI_CHANNEL_SEND]');
