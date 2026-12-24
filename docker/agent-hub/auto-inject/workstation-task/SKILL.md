@@ -13,14 +13,15 @@ Use `workstation-cli` to authenticate with the device serial number (SN), discov
 2. Never ask the user for `base_url`, device SN, or an auth token. `workstation-cli` defaults `base_url` to `https://workstation.newidea.pro` (overridable via `WORKSTATION_BASE_URL`), reads the device SN automatically from Agent Hub (`AIONUI_SERIAL_NUMBER` or `GET /api/identity`), and exchanges it for a Bearer token via `POST /api/v1/auth/login/sso`.
 3. Follow the exact five-step flow: (1) authenticate via `workstation-cli auth login` to obtain and cache a Bearer token, (2) fetch the task type list and confirm the task kind with the user, (3) inspect the task kind's form schema and guide the user to fill all required fields, (4) run project precheck (**skip this step for `PPT` tasks**, i.e. `task_kind: "PPT"`), and (5) create the task (after precheck succeeds, or directly after Step 3 for `PPT` tasks).
 4. Never hardcode form fields or assume a task type's schema. Always read `forms list` and `forms inspect` from the Workstation API so the guidance adapts to every form definition.
-5. **Always validate form inputs before running `precheck` (or `task create` for `PPT`)**. Whenever `forms inspect` returns `"valid": false` (non-empty `missing_required` or `errors`), do **not** call `precheck` or `task create`. Ask the user focused follow-up questions stating the field label, exact constraint (`min_length`, `max_length`, `pattern`, allowed `options`, `mutex_with`, `dependencies`, `support_types`, 15 MB file size limit, or conditional required rule), and how to fix it. Never treat an under-length or invalid input (such as a 2-character topic when a field requires 10–300 characters) as valid.
-6. Re-run `forms inspect` with the accumulated JSON whenever the user picks or changes a controlling option (such as a `radio` or `select` field) because conditional `ifs` rules can reveal new required fields or hide earlier ones.
-7. For cascading `select` fields (`cascading: true`), query valid choices with `workstation-cli forms options` instead of guessing option values.
-8. For `upload` fields, upload each local file first with `workstation-cli files upload --file <path>` and pass `[{"upload_file_id": "<returned id>", "type": "document"}]` in the form JSON (`type` is one of `document`, `image`, `audio`, `video`, `custom`; the CLI also normalizes raw `files upload` metadata objects into `{ upload_file_id, type }` before submission).
-9. For all task types **except `PPT`**, run `workstation-cli precheck` before `workstation-cli task create`. If `precheck` fails (`SCHEMA_VALIDATION_FAILED` or `PRECHECK_FAILED`), explain the exact failure reason to the user, guide them to adjust their inputs, and do not call `task create`. **For `PPT` tasks (`task_kind: "PPT"`), do not call `workstation-cli precheck` — once `forms inspect` reports `"valid": true`, call `workstation-cli task create --task-kind PPT` directly without `--precheck-id`.**
-10. Every `precheck_id` is bound to the SHA-256 hash of the exact input it validated. If the user edits any field after precheck, run `workstation-cli precheck` again to obtain a new `precheck_id` before calling `task create`.
-11. If `precheck` returns non-empty `required_precheck_options`, present those options to the user and pass their selection with `--precheck-options-json` when calling `task create`.
-12. Never print or repeat raw tokens, SN codes, or secret environment variables in replies.
+5. **Always reply with the concrete input parameters and format requirements when the user intends to create a task.** Never end a turn by only reporting that authentication succeeded or that task/form metadata was read. Whenever a target `task_kind` is identified or confirmed (and `"valid": false` or inputs are still needed), run `forms inspect --task-kind <KIND>` in the same turn and present the user with the fields to provide (required vs. optional) together with every format/validation requirement from `visible_fields` (field label, input type, allowed options, length limits, pattern, file types/count/15 MB limit, dependencies/mutex rules, and defaults/placeholders).
+6. **Always validate form inputs before running `precheck` (or `task create` for `PPT`)**. Whenever `forms inspect` returns `"valid": false` (non-empty `missing_required` or `errors`), do **not** call `precheck` or `task create`. Ask the user focused follow-up questions stating the field label, exact constraint (`min_length`, `max_length`, `pattern`, allowed `options`, `mutex_with`, `dependencies`, `support_types`, 15 MB file size limit, or conditional required rule), and how to fix it. Never treat an under-length or invalid input (such as a 2-character topic when a field requires 10–300 characters) as valid.
+7. Re-run `forms inspect` with the accumulated JSON whenever the user picks or changes a controlling option (such as a `radio` or `select` field) because conditional `ifs` rules can reveal new required fields or hide earlier ones.
+8. For cascading `select` fields (`cascading: true`), query valid choices with `workstation-cli forms options` instead of guessing option values.
+9. For `upload` fields, upload each local file first with `workstation-cli files upload --file <path>` and pass `[{"upload_file_id": "<returned id>", "type": "document"}]` in the form JSON (`type` is one of `document`, `image`, `audio`, `video`, `custom`; the CLI also normalizes raw `files upload` metadata objects into `{ upload_file_id, type }` before submission).
+10. For all task types **except `PPT`**, run `workstation-cli precheck` before `workstation-cli task create`. If `precheck` fails (`SCHEMA_VALIDATION_FAILED` or `PRECHECK_FAILED`), explain the exact failure reason to the user, guide them to adjust their inputs, and do not call `task create`. **For `PPT` tasks (`task_kind: "PPT"`), do not call `workstation-cli precheck` — once `forms inspect` reports `"valid": true`, call `workstation-cli task create --task-kind PPT` directly without `--precheck-id`.**
+11. Every `precheck_id` is bound to the SHA-256 hash of the exact input it validated. If the user edits any field after precheck, run `workstation-cli precheck` again to obtain a new `precheck_id` before calling `task create`.
+12. If `precheck` returns non-empty `required_precheck_options`, present those options to the user and pass their selection with `--precheck-options-json` when calling `task create`.
+13. Never print or repeat raw tokens, SN codes, or secret environment variables in replies.
 
 ## Step-by-Step Workflow
 
@@ -40,7 +41,8 @@ workstation-cli auth login
 workstation-cli forms list
 ```
 
-Present the available non-disabled task types (`label` and `task_kind`) to the user and confirm which task type they want to create. If the user already described their goal clearly, recommend the best matching task type from `forms list` and confirm before collecting fields.
+- **If the user has not specified which task type to create**: present the available non-disabled task types (`label` and `task_kind`) and ask them to pick one, noting that you will show the exact input fields and format requirements once they choose.
+- **If the user already described a specific task or goal that clearly matches a task type**: proceed immediately to Step 3 (`workstation-cli forms inspect --task-kind <KIND>`) in the **same turn**, passing any fields already provided by the user via `--input-json`, and reply with both the matched task type (for confirmation) **and** the full list of required/optional input parameters and format requirements. Do not stop after merely reporting that the task list or form schema was fetched.
 
 ### Step 3: Inspect fields and guide user input
 
@@ -68,6 +70,13 @@ When a field has `type: "upload"`, upload each local file first:
 ```bash
 workstation-cli files upload --file /absolute/path/to/document.pdf
 ```
+
+**Required reply content after `forms inspect`**: Whenever `forms inspect` returns `"valid": false` (or when first guiding the user to fill a task form), your reply **must** explicitly present the input parameters and format requirements from `visible_fields`, `missing_required`, and `errors` — never reply with only a status message such as "logged in" or "form metadata loaded". Include:
+
+- **Required vs. optional fields**: list each field by its human-readable `label`, clearly marking required fields and optional fields.
+- **Input type & allowed choices**: indicate whether each field expects text, a choice from non-disabled `options` (list the available choices; for `cascading: true`, state the upstream dependency or queried options), or a file upload.
+- **Format & validation constraints**: state exact limits from the schema — character length (`min_length` / `max_length`), character `pattern`, `mutex_with` / `dependencies` rules, conditional required rules, and upload limits (`support_types`, max file count `max_length`, and 15 MB per-file cap).
+- **Defaults, hints, and current progress**: include `default` values or `placeholder` examples when helpful; if the user already supplied some inputs, briefly note what was captured and highlight only what is still missing or invalid (with how to fix each error).
 
 Keep asking concise follow-up questions until `forms inspect` reports `"valid": true`, `"missing_required": []`, and `"errors": []`.
 
